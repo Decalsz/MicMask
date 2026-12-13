@@ -77,6 +77,15 @@ object NeonVocoder {
      * 取（必要时生成）拆分产物。首次约 1–3 s（解析 + 写文件），之后直接用。
      * 返回 null = 本模型不支持或首次校验没通过（原因写日志 / json）。
      */
+    /** 本线程最近一次 [prepare] 是否因 Java 堆不够失败（热切换据此在旧音色释放后重试） */
+    private val oomTl = ThreadLocal<Boolean>()
+    var lastOom: Boolean
+        get() = oomTl.get() == true
+        set(v) = oomTl.set(v)
+
+    /** Java 堆用量，一行（OOM 日志用） */
+    fun heapLine(): String = Runtime.getRuntime().let { r -> "堆 ${(r.totalMemory() - r.freeMemory()) shr 20}/${r.maxMemory() shr 20} MB" }
+
     fun prepare(env: OrtEnvironment, model: File, threads: Int): Split? {
         val dir = File(model.parentFile, DIR)
         val s = stem(model)
@@ -92,11 +101,18 @@ object NeonVocoder {
         if (!runCatching { dir.mkdirs(); dir.isDirectory && dir.canWrite() }.getOrDefault(false)) { L.w("声码器：${dir} 不可写"); return null }
         cleanup(model, dir)
         val t0 = System.nanoTime()
-        val plan = try { VocoderSplit.plan(VocoderSplit.map(model)) } catch (e: VocoderSplit.Unsupported) {
+        // blob 直接流式写盘（以前整份在堆里攒好再写，热切换时和旧音色一起撑爆 512 MB 堆，12-13 iQOO Neo9 Pro）
+        val blobTmp = File(dir, "$s.mmvoc.tmp")
+        val plan = try { VocoderSplit.plan(VocoderSplit.map(model), blobTmp) } catch (e: VocoderSplit.Unsupported) {
+            blobTmp.delete()
             L.w("声码器 ${model.name} 不支持原生拆分：${e.message}")
             writeMeta(meta, false, e.message ?: "", null); return null
-        } catch (e: Throwable) { L.e("声码器 ${model.name} 拆分失败", e); return null }
-        blob.writeBytes(plan.blob)
+        } catch (e: Throwable) {
+            blobTmp.delete()
+            if (e is OutOfMemoryError) lastOom = true
+            L.e("声码器 ${model.name} 拆分失败${if (e is OutOfMemoryError) "（内存不足：${heapLine()}）" else ""}", e); return null
+        }
+        blob.delete(); if (!blobTmp.renameTo(blob)) { blobTmp.delete(); L.w("声码器：写 ${blob.name} 失败"); return null }
         VocoderSplit.write(plan, pre, pruned = true)
         val tSplit = (System.nanoTime() - t0) / 1_000_000
         L.i("声码器拆分 ${model.name} 用时 ${tSplit}ms：${plan.summary}")
