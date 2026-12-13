@@ -355,6 +355,14 @@ object RvcBacklog {
     /** 每段静音两头各留 60 ms：压缩后的停顿至少约 120 ms，不会把两句话粘在一起 */
     const val KEEP_MS = 60
 
+    /** alpha.8（ph-1645）：目标 App 没在录音、或开麦后 [HOLD_AFTER_OPEN_MS] 内，说话段上限放宽到 [HOLD_LIMIT_MS]（只压静音，不丢说话），
+     *  免得按语音键前说的话被当成「最旧积压」丢掉；超过这个仍丢（防止无限积压） */
+    const val HOLD_LIMIT_MS = 2500   // 输入环 micRing 只有 3 s，再大就变成环覆盖丢最旧
+    const val HOLD_AFTER_OPEN_MS = 2000L
+    fun holdSamples(rate: Int): Int = rate * HOLD_LIMIT_MS / 1000
+    /** [rec] 目标录音数（-1 = 不知道 / 不适用）；[sinceOpenMs] 距最近一次开麦（0→≥1）毫秒，没有为 Long.MAX_VALUE */
+    fun hold(rec: Int, sinceOpenMs: Long): Boolean = rec == 0 || (rec > 0 && sinceOpenMs < HOLD_AFTER_OPEN_MS)
+
     fun valid(mode: Int) = mode in OFF..CAP_3
     fun label(mode: Int): String = when (mode) { CAP_1_5 -> "1.5 块"; CAP_3 -> "3 块（仅静音优先）"; else -> "关" }
     fun limitSamples(mode: Int, block: Int): Int = when (mode) { CAP_1_5 -> block * 3 / 2; CAP_3 -> block * 3; else -> Int.MAX_VALUE }
@@ -372,9 +380,9 @@ object RvcBacklog {
     }
 
     /** 静音压缩之后积压仍为 [queued]：要丢的说话段样本数（整块倍数）；不超上限或留不出淡入淡出空间返回 0 */
-    fun speechDrop(mode: Int, queued: Int, block: Int, rate: Int, sinceStartMs: Long): Int {
+    fun speechDrop(mode: Int, queued: Int, block: Int, rate: Int, sinceStartMs: Long, hold: Boolean = false): Int {
         if (mode == OFF || block <= 0 || rate <= 0 || sinceStartMs < GRACE_MS) return 0
-        val limit = limitSamples(mode, block)
+        val limit = if (hold) maxOf(limitSamples(mode, block), holdSamples(rate)) else limitSamples(mode, block)
         if (queued <= limit) return 0
         val fade = rate * FADE_MS / 1000
         var k = ((queued - limit + block - 1) / block).coerceAtLeast(1)

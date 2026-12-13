@@ -2118,13 +2118,22 @@ class InjectorService : Binder {
             // 2.1.4-alpha.1：每次都记一行（含 0 ms），带会话 / 首次或重载 / 加载耗时 / 块长，行为不变（首次和重载都全丢）
             synchronized(micRing) {
                 val stale = micRing.size()
-                val d = if (running && stale > 0) micRing.spliceOut(0, stale, 0) else 0
                 val first = flushSession != armGen.toLong()
+                // alpha.8（ph-1645 小米 MT6991「前面失音」）：会话首次冷启动时，加载期间最后 ≤1 s 里有说话就留下（从第一帧说话起），
+                // 全是安静（峰值低于静音门限 +6 dB）照旧全丢；重载 / 改参数仍全丢（alpha.6 的理由：留 1 s 会让整场延迟多 1 s）
+                val keepMax = if (first) minOf(stale, SR) else 0
+                var d = if (running && stale - keepMax > 0) micRing.spliceOut(0, stale - keepMax, 0) else 0
+                var kept = 0
+                if (running && keepMax > 0) {
+                    val peak = (32767.0 * Math.pow(10.0, (tuneGate + 6f) / 20.0)).toInt().coerceIn(1, 32767)
+                    d += micRing.trimQuietPrefix(0, keepMax, SR / 100, peak)
+                    kept = micRing.size()
+                }
                 flushSession = armGen.toLong()
                 val now = System.nanoTime()
                 val stages = if (traceStartup) "gen=$generation loadEngineMs=${(loadedNs - setupT0) / 1_000_000} atMs=${now / 1_000_000} firstSpeechGuard=${if (tuneFirstSpeechGuard) 1 else 0} " else ""
                 slog('I', "RVC_START_FLUSH session=$armGen first=${if (first) 1 else 0} setupMs=${(now - setupT0) / 1_000_000} $stages" +
-                    "inputBeforeMs=${stale * 1000 / SR} droppedMs=${d * 1000 / SR} blockMs=${e.BLOCK_S * 1000 / SR} 丢弃加载期间录音 ${d * 1000 / SR}ms")
+                    "inputBeforeMs=${stale * 1000 / SR} droppedMs=${d * 1000 / SR} blockMs=${e.BLOCK_S * 1000 / SR} keptMs=${kept * 1000 / SR} 丢弃加载期间录音 ${d * 1000 / SR}ms" + (if (kept > 0) "，保留最后 ${kept * 1000 / SR}ms 说话" else ""))
             }
             previewOrigin = PreviewOrigin(armGen, engGen + 1, micRing.stats(), outRing.writtenSamples)
             e.protectFirstSpeech = firstSpeechGuardOn
@@ -2879,6 +2888,8 @@ class InjectorService : Binder {
                     // 第一次只记基线：开始变声时目标已在录不算开麦
                     val rc = recCount()
                     tgtRecNow = rc
+                    // alpha.8：告诉引擎目标录音状态（积压处理在目标没在录 / 刚开麦 2 s 内不丢说话段）；传音发送不管
+                    if (liveExternal && !linkTap) engine?.noteTargetRec(rc)
                     if (liveExternal) {
                         if (tgtPrev == 0 && rc > 0) tgtOpenNs.set(System.nanoTime())
                     }

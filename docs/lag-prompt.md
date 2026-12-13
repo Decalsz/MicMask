@@ -239,3 +239,11 @@
 - 「骁龙 NPU 音高：生成 QNN 上下文失败 / 试跑失败（QNN 错误名）/ 写图失败」：写 .json 结论不再试（删 rmvpe_q8.qnnrmv*.json 可重试）。
 - 「骁龙 NPU HuBERT：已写出 hubert_dyn8.qnnhub2_<v1|v2>_<arch>_<QNN 版本>.head.onnx（N 个节点，权重 M MB）」→「已生成 QNN 上下文 …（QNN 分区 a 个，CPU 节点 b 个）」→「骁龙 NPU 静态图（QNN … HTP）fp16 · SoC · v2 · 首次生成 / 从缓存加载 · 单次 Xms」→「骁龙 NPU HuBERT 校验：与 CPU 版平均余弦 c（阈值 0.95）」→「live 骁龙 NPU HuBERT（静态图）就绪：Xms（CPU Yms）」：HuBERT 第二版（静态图）。失败写 hubert_dyn8.qnnhub2_*.json（删掉可重试），然后才回到第一版（「NPU HuBERT：本机不支持（之前判定…）」是第一版的记录）。
 - 「live 热切换：特征维度 768 → 256，骁龙 / 天玑 NPU HuBERT 已换上 / 这一维度还没生成过，先用 CPU」：换音色跨 v1/v2 时 NPU HuBERT 的去向；「先用 CPU」时特征耗时会回到 CPU 水平，重新开始变声后生成。
+
+## NPU 声码器卡顿 / 按语音键前的话被吞（2.1.4-alpha.8 起）
+
+- 「live NPU 声码器卡顿：这块 N ms（30s 内第 k 次）；块长 … 大核MHz …」：NPU 声码器平时一块几十毫秒，这一块 ≥1 s 才返回（不是报错）。12-13 小米 MT6991 天玑实测 2.4–2.8 s，原因未查明（可能 NPU 被占用 / 限频）。偶发一次会断流一下。
+- 「live NPU 声码器 30s 内卡顿 2 次：暂停 Ns，改 ORT 整图，到时在下一块换回」：之后这段时间合成走 CPU 整图（会比 NPU 慢，天玑 9400 上 0.3 s 块约 150 ms），到时出现「live 声码器：卡顿退避结束，换回 NPU 再试（下次再卡退避 Ns）」。再卡就退避加倍（30 → 60 → 120 → 240 s）。
+- RVC_INPUT_CAP 行末新增 targetRec=（目标 App 录音数，-1 = 不知道）hold=（true = 放宽）：目标 App 没在录音、或开麦后 2 s 内，说话段上限放宽到 2.5 s（只压静音，不丢说话），避免按语音键前说的话被当成最旧积压丢掉；超过 2.5 s 仍丢。若 hold=true 还在丢，说明积压超过 2.5 s，先看上面有没有卡顿行。
+- RVC_START_FLUSH 新增 keptMs=：会话首次冷启动时，加载期间最后 ≤1 s 里有说话就留下（从第一帧说话起），日志末尾「保留最后 N ms 说话」；全是安静照旧全丢。重载 / 改参数仍全丢。
+

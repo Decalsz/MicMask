@@ -136,6 +136,11 @@ class LiveRvc(private val open0: (String) -> Any?) {
         const val KEEP_WARM_MS = 10_000
         /** alpha.8：NPU HuBERT / 音高连续推理出错这么多次才本次改用 CPU（偶发一次只这一块走 CPU） */
         const val NPU_FAIL_MAX = 3
+        const val VOC_STALL_MS = 1000L
+        const val VOC_STALL_WINDOW_MS = 30_000L
+        const val VOC_STALL_MAX = 2
+        const val VOC_PARK_MS = 30_000L
+        const val VOC_PARK_MAX_MS = 240_000L
         private val v1Checks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         /** 热切换时等新音色 NPU 声码器准备好的上限（rt-overload）：已有 QNN 缓存时约 1 s，首次编译 5–9 s，日志见过 36 s；
          *  界面等热切换出声的超时是 60 s，留出加载合成器与试跑的时间，取 20 s。超时就先 ORT 出声，准备好再换上（原逻辑） */
@@ -199,6 +204,16 @@ class LiveRvc(private val open0: (String) -> Any?) {
         override fun close() { runCatching { closeDec() }; runCatching { pre.closeOwned() } }
     }
     @Volatile private var voc: VocPath? = null
+    /** alpha.8（ph-1645）：目标录音数（InjectorService 看门狗每 200 ms 报；-1 = 不知道）与最近一次开麦时刻，积压处理用 */
+    @Volatile private var targetRec = -1
+    @Volatile private var targetOpenNs = 0L
+    fun noteTargetRec(rc: Int) { if (rc > 0 && targetRec == 0) targetOpenNs = System.nanoTime(); targetRec = rc }
+    /** alpha.8：NPU 声码器单块卡顿（≥ [VOC_STALL_MS]）。[VOC_STALL_WINDOW_MS] 内 [VOC_STALL_MAX] 次 → 暂停 NPU（parkedVoc），改 ORT 整图，
+     *  退避时间到了在下一块换回；再卡就退避加倍（30 s → 最多 240 s） */
+    @Volatile private var parkedVoc: VocPath? = null
+    private var parkUntilNs = 0L
+    private var parkBackoffMs = VOC_PARK_MS
+    private val vocStalls = ArrayDeque<Long>()
     @Volatile private var lastPreMs = 0L
     @Volatile private var lastDecMs = 0L
     private val stPre = ArrayList<Long>(); private val stDec = ArrayList<Long>()
@@ -1837,7 +1852,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         // A first voice selection can mark a brand-new engine dirty before its affinity policy is configured.
         if (pump == null && shiftWorker == null && netG == null && voc == null) return
         awaitStoppedWork()
-        runCatching { voc?.close() }; voc = null; runCatching { netG?.closeOwned() }; netG = null
+        runCatching { voc?.close() }; voc = null; runCatching { parkedVoc?.close() }; parkedVoc = null; runCatching { netG?.closeOwned() }; netG = null
         curName = null; noB50Logged = false; temporaryTier = false; resumedTier = false; index = null
         L.i("live 换音色：保留特征模型，只重载合成器")
     }
@@ -1965,7 +1980,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
                         }
                     }
                     val left = (queued0 - silCut).coerceAtLeast(0)
-                    val want = RvcBacklog.speechDrop(mode, left, step, SR, since)
+                    val hold = RvcBacklog.hold(targetRec, if (targetOpenNs == 0L) Long.MAX_VALUE else (System.nanoTime() - targetOpenNs) / 1_000_000)
+                    val want = RvcBacklog.speechDrop(mode, left, step, SR, since, hold)
                     if (want > 0) {
                         capDrop = buffered.dropQueuedInput(fade, want, fade)
                         if (capDrop > 0) {
@@ -1973,7 +1989,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                             synchronized(this) { dropped += blocks; capDrops += blocks; capDroppedSamples += capDrop; stCapDrops += blocks; stCapMs += capDrop * 1000L / SR }
                             L.w("RVC_INPUT_CAP block=$id droppedMs=${capDrop * 1000 / SR} queuedMs=${queued0 * 1000 / SR} afterSilenceMs=${left * 1000 / SR} " +
                                 "limitMs=${RvcBacklog.limitSamples(mode, step) * 1000 / SR} mode=${RvcBacklog.label(mode)} fadeMs=${RvcBacklog.FADE_MS} inFlight=${blockOrder.pending} " +
-                                "totalDrops=$capDrops totalDroppedMs=${capDroppedSamples * 1000 / SR} speechDroppedSamples=$capDroppedSamples" +
+                                "totalDrops=$capDrops totalDroppedMs=${capDroppedSamples * 1000 / SR} speechDroppedSamples=$capDroppedSamples targetRec=$targetRec hold=$hold" +
                                 "（压缩静音后积压仍超过上限，丢掉最旧 ${capDrop * 1000 / SR}ms 说话段）")
                             // 无测速配置时与 alpha.26 的「丢块」一样计入 10 s 内三次的降负判断（considerRecovery → 换更大块长）。
                             // 有测速配置（天玑）时不计：配置的停用仍按它原来的健康判断，不因这里新增的丢块提前停用
@@ -2606,6 +2622,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private fun runNetG(phone: FloatArray, pitch: LongArray, pitchf: FloatArray): FloatArray {
         val s = netG!!
         compatOf(s)?.let { return runCompat(s, it, phone, pitch, pitchf).also { y -> check(RvcReplayClock.validWave(y)) { "兼容合成输出无效" } } }
+        parkedVoc?.let { pv ->
+            if (voc != null || pv.owner !== s) {
+                // 卡顿暂停期间换了音色 / 已有别的声码器：暂停的那个不再用
+                parkedVoc = null; runCatching { pv.close() }
+            } else if (System.nanoTime() >= parkUntilNs) {
+                parkedVoc = null; voc = pv; bindHintPools()
+                L.i("live 声码器：卡顿退避结束，换回 ${pv.kind} 再试（下次再卡退避 ${parkBackoffMs / 1000}s）")
+            }
+        }
         val v = voc
         if (v != null && v.owner === s) {
             if (useResidentOrt) {
@@ -2618,6 +2643,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val layoutTrial = v.decoderPool?.takeIf { it.separateTrial }
             try {
                 val wave = runSplit(v, phone, pitch, pitchf)
+                if (v.kind == "NPU" && lastDecMs >= VOC_STALL_MS) noteVocStall(v)
                 if (layoutTrial != null && !layoutTrial.separateTrial) {
                     backendTrial = null
                     L.w("RVC_BACKEND_TRIAL action=RESTORE active=NEON fused=${layoutTrial.fusedLayout} reason=layout-error")
@@ -2636,6 +2662,21 @@ class LiveRvc(private val open0: (String) -> Any?) {
         }
         return runOrt(s, phone, pitch, pitchf)
     }
+
+    /** alpha.8（ph-1645 小米 MT6991：天玑 NPU 声码器平时 47 ms，偶发单块 2.4–2.8 s，积压超限丢说话段）。不是出错，npuretry 管不到 */
+    private fun noteVocStall(v: VocPath) { synchronized(vocStalls) {
+        val now = System.nanoTime()
+        while (vocStalls.isNotEmpty() && now - vocStalls.first() > VOC_STALL_WINDOW_MS * 1_000_000) vocStalls.removeFirst()
+        vocStalls.addLast(now)
+        L.w("live NPU 声码器卡顿：这块 ${lastDecMs}ms（${VOC_STALL_WINDOW_MS / 1000}s 内第 ${vocStalls.size} 次）；${npuFailCtx()}")
+        if (vocStalls.size < VOC_STALL_MAX || voc !== v) return
+        vocStalls.clear()
+        voc = null; parkedVoc = v
+        parkUntilNs = now + parkBackoffMs * 1_000_000
+        L.w("live NPU 声码器 ${VOC_STALL_WINDOW_MS / 1000}s 内卡顿 $VOC_STALL_MAX 次：暂停 ${parkBackoffMs / 1000}s，改 ORT 整图，到时在下一块换回")
+        parkBackoffMs = minOf(parkBackoffMs * 2, VOC_PARK_MAX_MS)
+        bindHintPools()
+    } }
 
     private fun runOrt(s: OrtSession, phone: FloatArray, pitch: LongArray, pitchf: FloatArray): FloatArray {
         withStreamResult(s, phone, pitch, pitchf) { res ->
