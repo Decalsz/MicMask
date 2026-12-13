@@ -1911,6 +1911,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- 骁龙 NPU 组件（QNN，按需从官方 Maven 仓库下载）
     /** null = 本机不是已知骁龙；否则 HTP 架构 */
     fun npuArch(): String? = QnnPack.deviceArch()
+    /** 天玑 NPU 声码器（LiteRT，测试中）：不用下载组件，天玑 + Android 12 及以上就显示 */
+    fun mtkNpu(): Boolean = runCatching { com.taocrypt.micmask.MtkVocoder.supported }.getOrDefault(false)
     /** 系统权限模式下注入服务就在 App 进程里，才认 App 内部备用目录（Shizuku / ROOT 的 shell 进程读不了） */
     private fun npuDirs(arch: String) = QnnPack.appDirs(ctx, arch, allowInternal = com.taocrypt.micmask.inject.MicInjector.privMode)
     /** 每次现查（外部 / 备用目录被清理软件删掉后界面回到「未下载」） */
@@ -3406,6 +3408,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (inj.engGenNow() > gen0) break
                         val es = inj.engState
                         val stage = when {
+                            es.contains("NPU 特征") -> tr("准备 NPU 特征模型（首次约 10–40 秒）…")
                             es.contains("测速") -> tr("首次使用，测速中…")
                             es.contains("声码器") -> tr("准备声码器…")
                             es.contains("合成器") -> tr("加载合成器…")

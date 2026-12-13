@@ -132,6 +132,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
 
     companion object {
+        /** mtknpu8 静音保温：静音开始后这么久内照常推理（输出静音），超过才真正跳过推理省电 */
+        const val KEEP_WARM_MS = 10_000
         private val v1Checks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         /** 热切换时等新音色 NPU 声码器准备好的上限（rt-overload）：已有 QNN 缓存时约 1 s，首次编译 5–9 s，日志见过 36 s；
          *  界面等热切换出声的超时是 60 s，留出加载合成器与试跑的时间，取 20 s。超时就先 ORT 出声，准备好再换上（原逻辑） */
@@ -269,6 +271,12 @@ class LiveRvc(private val open0: (String) -> Any?) {
     // ---- 高级（实时变声页「高级」可调）
     /** 0=自动（测速选）1=标准 2=省电 3=高级 0.25s（标准档模型每 0.25 s 推一次，只手动选） */
     @Volatile var tier = 0
+    /** mtknpu8 静音保温开关（高级设置，默认开）与连续静音块计数（只在 featExec 线程里读写） */
+    @Volatile var keepWarm = true
+    /** mtknpu8：本次是自动档按 NPU 余量自己选的 0.25s（[RvcAutoCut]） */
+    @Volatile private var autoCut = false
+    private var quietRun = 0
+
     /** 静音门限 dBFS：块响度低于它跳过推理 */
     @Volatile var gateDb = GATE_DB
     /** 声纹门限（可选，默认关）：叠加在静音门限之后，不像本人的块按静音处理。模型由 open0 按名取（shell 侧 TX_LIVE_MODELS 送来） */
@@ -960,7 +968,24 @@ class LiveRvc(private val open0: (String) -> Any?) {
         index?.let { L.i("live 检索索引：${it.ntotal} 条 × ${it.d} 维，${it.nlist} 簇，比例 $indexRate") }
         L.i("live 特征维度 $emb（${if (emb == 256) "RVC v1" else "RVC v2"}）${if (compatOf(netG!!) != null) " 兼容模式" else ""}")
         hubNpuNote = ""
+        // mtknpu5：首次要在手机上生成并编译 NPU 版 HuBERT / 音高（9400+ 实测约 12.5 s、9500 约 36 s），期间不出声，状态栏给个提示
+        if (hubWant) onLog("准备 NPU 特征模型（首次约 10–40 秒）…")
+        if (!hubWant && mtkHub != null) { runCatching { mtkHub?.close() }; mtkHub = null }
+        // mtknpu8：天玑上音高的首次编译与 HuBERT 的首次编译并行（各自写各自的缓存；已有缓存时 precompile 直接返回）
+        val rmPre = if (hubWant && !hubertNpu && f0?.kind == 0 && MtkVocoder.supported && mtkRm == null)
+            (open(ModelStore.RMVPE) as? File)?.let { rf -> Thread({
+                runCatching {
+                    val mels = mtkHubSamples().map { Rmvpe.padMel(Mel.logMel(it)) }
+                    MtkRmvpe.precompile(rf, mels[0].second)
+                }.onFailure { L.w("天玑 NPU 音高预编译出错（${it.message}），稍后按原流程再试") }
+            }, "live-rmvpe-pre").also { it.start() } } else null
         if (hubWant && !hubertNpu) runCatching { featMs = tryNpuHubert(featMs) }.onFailure { L.e("live NPU HuBERT 失败，留在 CPU", it) }
+        rmPre?.let { th -> runCatching { th.join(90_000) }; if (th.isAlive) L.w("天玑 NPU 音高预编译 90 s 还没完，先按原流程继续") }
+        // alpha.7：天玑上「HuBERT / 音高用 NPU」同时把 RMVPE 的卷积部分放上 NPU（GRU 留 CPU）
+        if (!hubWant && mtkRm != null) { runCatching { mtkRm?.close() }; mtkRm = null }
+        // mtknpu5：骁龙也一样（同一开关），卷积段走 QNN HTP，GRU 尾段留 CPU
+        if (hubWant && f0?.kind == 0 && (MtkVocoder.supported || qnnDirProvider != null))
+            runCatching { featMs = tryMtkRmvpe(featMs) }.onFailure { L.e("live NPU 音高失败，留在 CPU", it) }
         LEN = if (sameSession && fixed == null) pick.blockMs / 10 + XF_FR
               else synExec.measure { runNetG(phFor(netG!!), pi, pf).size / UPP }
         CUT = if (tier == 3 && LEN == 35) 5 else 0
@@ -1025,6 +1050,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 tmp.writeText((listOf(listOf(key, pick.name, timing, "$LEN")) + old).take(16).flatten().joinToString("\n"))
             }
         }.onFailure { L.w("live 选档缓存未保存：${it.message}") }
+        // mtknpu8：自动档 + 特征（HuBERT/音高）和声码器都在 NPU 上、余量够 → 直接用高级 0.25s（标准档合成器每步少走 5 帧）。
+        // 跟不上时原有逻辑（UNCROP）自动退回标准 0.3s；本次运行有效，下次开始重新判断
+        autoCut = false
+        val npuFeat = mtkHub != null || hubertNpu
+        if (tier == 0 && fixed == null && !resume && LEN == 35 && CUT == 0 && compatOf(netG!!) == null && npuFeat && voc?.kind == "NPU" &&
+            RvcAutoCut.fits(featMs, synMs, serial)) {
+            CUT = 5; autoCut = true
+            L.i("live 自动档：特征 ${featMs}ms + 合成 ${synMs}ms 都在 NPU 上且余量足，改用高级 0.25s（跟不上会自动退回 0.3s）")
+        }
         firstSpeechBenchMs = if (featMs > 0 && synMs > 0) featMs + synMs else 0L
         val tier = if (BLOCK <= 25) "高级" else if (BLOCK <= 30) "标准" else "省电"
         benchSummary = (if (compatOf(netG!!) != null) "兼容模式·" else "") + "${tier}档：每步 ${BLOCK * 10}ms · 特征 ${featMs}ms · 合成 ${synMs}ms · 初筛估算负载 ${"%.0f".format((if (serial) synMs + featMs else maxOf(synMs, featMs)) * 100.0 / (BLOCK * 10))}%${if (serial) " · 串行" else ""}${if (f0?.kind == 1) " · 音高 FCPE" else ""}$vocNote" +
@@ -1317,7 +1351,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         awaitingSpeechAfterQuiet = true
         startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }
         // 上次运行高级 0.25s 跟不上退回了标准：重新开始时恢复
-        if (tier == 3 && LEN == 35 && CUT == 0 && netG != null) { CUT = 5; L.i("live 高级 0.25s：恢复每步 ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
+        if ((tier == 3 || autoCut) && LEN == 35 && CUT == 0 && netG != null) { CUT = 5; L.i("live 高级 0.25s：恢复每步 ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
         history.clear(); fresh = 0; sinceSub = 0; pulledTotal = 0; dnFresh = true; tgIn.reset(); tgOut.reset(); prevTail = null; fenv.reset(); fenvLatMs = 0; synchronized(stFenv) { stFenv.clear() }; dropped = 0; gated = 0; blkSeq = 0; synchronized(this) { wWork.clear(); wFeat.clear(); wSyn.clear(); wLag.clear(); stFeat.clear(); stSyn.clear(); stLag.clear(); stPre.clear(); stDec.clear(); nBlocks = 0; nOver = 0
             stQueue.clear(); stWait.clear(); stLagIn.clear(); stCapDrops = 0; stCapMs = 0; capDrops = 0; capDroppedSamples = 0
             stSilMs = 0; silenceTrimmedSamples = 0; admitDrops = 0; wAdm.clear(); twDrop0 = 0; twGated0 = 0 }
@@ -1518,12 +1552,32 @@ class LiveRvc(private val open0: (String) -> Any?) {
                  catch (t: Throwable) { L.e("live 热切换：加载 $pick 失败", t); return "加载 $pick 失败" }
         var owned = false   // ns 交给流水线后由流水线负责关闭
         var newHub: OrtSession? = null
+        var newMtkHub: MtkHubert.Hub? = null
         var oldHub: OrtSession? = null
         try {
             L.i("live 热切换：加载 $pick ${((f as? File)?.length() ?: 0L) shr 20}MB 用时 ${ms(tl)}ms（${if (fixed != null) "沿用当前测速配置 ${fixed.label()}" else if (cached) "测速缓存" else "无测速缓存，沿用当前块长对应文件"}）")
             val ne = embOf(ns)
             val wanted = if (ne == 256) "feat9" else "feat"
             if (ne != emb && ne == 256 && !hubWant) newHub = openV1Head()
+            // mtknpu7：换音色跨 v1/v2 时，新维度的 NPU HuBERT 已生成过就当场换上（缓存加载 < 1 s）；没生成过先用 CPU，
+            // 下次开始变声时再生成（以前热切换一跨维度就一直留在 CPU，直到重启变声，12-13 8 Gen3 实测特征 45 → 120 ms）
+            var newHubNpu = false
+            if (ne != emb && hubWant) {
+                val hf = open(ModelStore.HUBERT) as? File
+                if (hf != null && MtkVocoder.supported) {
+                    if (MtkHubert.ready(hf, ne)) newMtkHub = runCatching { MtkHubert.open(hf, ne, mtkHubSamples()) { error("热切换不做校验") } }
+                        .onFailure { L.e("live 热切换：天玑 NPU HuBERT 换维度失败，用 CPU", it) }.getOrNull()
+                    L.i("live 热切换：特征维度 $emb → $ne，天玑 NPU HuBERT ${if (newMtkHub != null) "已换上（${newMtkHub?.desc}）" else "这一维度还没编译过，先用 CPU，下次开始变声时编译"}")
+                } else if (hf != null) {
+                    val dir = runCatching { qnnDirProvider?.invoke() }.getOrNull()
+                    if (dir != null && QnnHubStatic.ready(hf, ne) && QnnVocoder.init(dir)) {
+                        newHub = runCatching { QnnHubStatic.open(env, dir, hf, ne, mtkHubSamples()) { error("热切换不做校验") }?.session }
+                            .onFailure { L.e("live 热切换：骁龙 NPU HuBERT 换维度失败，用 CPU", it) }.getOrNull()
+                        newHubNpu = newHub != null
+                    }
+                    L.i("live 热切换：特征维度 $emb → $ne，骁龙 NPU HuBERT ${if (newHubNpu) "已换上（缓存）" else "这一维度还没生成过，先用 CPU，下次开始变声时生成"}")
+                }
+            }
             if (newHub == null && ne != emb && (hubertNpu || wanted !in hubert!!.outputNames)) {
                 val source = open(ModelStore.HUBERT) ?: return "缺 HuBERT 基础模型"
                 newHub = affinity.featurePool(effF) {
@@ -1565,6 +1619,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val npuFirst = wantVoc && (vocoder == 3 || (vocoder == 0 && liveBackend == "NPU"))
             val prep = if (npuFirst) java.util.concurrent.CompletableFuture<HotVoc>().also { fut ->
                 Thread({
+                    // mtknpu8：后台准备（QNN 首次编译可达 17 s）降到后台优先级，别和旧音色的推理抢大核（12-09 切「柔柔」合成 511ms 丢块）
+                    runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                     fut.complete(runCatching { prepareHotNpu(f, ns, ph, pi, pf, nl, ::bench) }
                         .onFailure { L.e("live 热切换：后台准备 NPU 声码器出错", it) }.getOrDefault(HotVoc(null, 0, null)))
                 }, "live-hot-voc").start()
@@ -1594,7 +1650,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
             var oldS: OrtSession? = null; var oldV: VocPath? = null
             val ortHints = snapshotHintPools(ns, earlyVoc, newHub ?: hubert)
             featExec.execute {
-                if (newHub != null) { oldHub = hubert; hubert = newHub; hubertNpu = false; benchFeatMs = 0 }
+                if (newHub != null) { oldHub = hubert; hubert = newHub; hubertNpu = newHubNpu; benchFeatMs = 0 }
+                if (newMtkHub != null) { val om = mtkHub; mtkHub = newMtkHub; runCatching { om?.close() } }
+                if (ne != emb && hubWant) hubNpuNote = if (newHubNpu || newMtkHub != null) "HuBERT NPU（${if (ne == 256) "v1" else "v2"}）" else "HuBERT NPU：新维度先用 CPU"
                 emb = ne; index = ix
                 synExec.execute {
                     val os = netG; val ov = voc
@@ -1604,7 +1662,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     discardStandard(); originalStandard = null; tierTrial.reset()
                     resetRuntimeSchedule()
                     val blk0 = BLOCK
-                    LEN = nl; CUT = if (tier == 3 && nl == 35) 5 else 0
+                    LEN = nl; CUT = if ((tier == 3 || autoCut) && nl == 35) 5 else 0
                     updateTierNote()
                     bindHintPools(ortHints)
                     health.reset(); startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }
@@ -1694,7 +1752,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             benchCfg = "${best.first.kind};${if (hubertNpu) 1 else 0}"
             L.i("live 热切换：声码器换成 ${best.first.kind}${if (liveBackend != null && vocoder == 0) "（复用准备结果）" else if (forced != null) "（设置指定）" else "（${best.second}ms，ORT 整图 ${ortMs}ms）"}，后台准备用时 ${ms(tv)}ms（期间 ORT 整图出声）")
             return null
-        } finally { if (!owned) { runCatching { newHub?.closeOwned() }; runCatching { ns.closeOwned() } } }
+        } finally { if (!owned) { runCatching { newHub?.closeOwned() }; runCatching { newMtkHub?.close() }; runCatching { ns.closeOwned() } } }
     }
 
     /** 热切换后台准备的声码器（rt-overload）：[vp] = null 表示不可用；[grey] = NPU 灰区退到 NEON / ORT 时的校验 SNR */
@@ -1775,6 +1833,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
         spk.close()
         runCatching { hubert?.closeOwned() }; runCatching { f0?.s?.closeOwned() }; runCatching { voc?.close() }; runCatching { netG?.closeOwned() }
         hubert = null; f0 = null; voc = null; netG = null; hubertNpu = false
+        runCatching { mtkHub?.close() }; mtkHub = null
+        runCatching { mtkRm?.close() }; mtkRm = null
         index = null
         featExec.shutdown(); synExec.shutdown()
         awaitNativeWork { featExec.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS) }
@@ -1991,12 +2051,18 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val decision = speechGate.inspect(win48raw, block.samples, threshold)
                 val db = speechGate.peakDb
                 val zeroTail = decision == RvcSpeechGate.Decision.TAIL && hasZeroTail(win48raw, block.samples, XF)
-                if (decision == RvcSpeechGate.Decision.QUIET || zeroTail) {
+                val quiet = decision == RvcSpeechGate.Decision.QUIET || zeroTail
+                if (quiet) quietRun++ else quietRun = 0
+                // mtknpu8 静音保温：静音开头一段（KEEP_WARM_MS 内）照常推理但输出静音，大核 / NPU 不降频，
+                // 开口第一块不再冷启动（MT6991 实测：静音后第一块 hubert 150 / rmvpe 85 / 前半 130 ms，平时 45 / 20 / 25，14 次断流里 9 次是这个）
+                val warm = quiet && keepWarm && quietRun * blockMs <= KEEP_WARM_MS && !spk.active
+                if (quiet && !warm) {
                     gated++
                     if (L.enabled) L.m("live 块#$id 静音（${"%.0f".format(db)}dB < $threshold）跳过推理 gate=QUIET blockMs=$blockMs zeroTail=$zeroTail")
                     emitSilence(block, tAvail, inEnd, t0, gateQuiet = true)
                     return@execute
                 }
+                if (warm) { gated++; if (protectFirstSpeech) awaitingSpeechAfterQuiet = true }
                 // 声纹门限：静音门限放行的块，与 HuBERT/RMVPE 并行算声纹（约每 2 块算一次），合成前取结果
                 if (spk.active) spk.begin(vpEnd, decision != RvcSpeechGate.Decision.TAIL, threshold)
                 val beforeResample = if (trace) System.nanoTime() else 0L
@@ -2043,11 +2109,12 @@ class LiveRvc(private val open0: (String) -> Any?) {
                         if (cleanOutput) runCatching { tgOut.process(y, output = y) }.onFailure { L.e("输出降噪失败", it); denoiseOut = false }
                         val outputDenoiseUs = if (trace && cleanOutput) (System.nanoTime() - beforeDenoise) / 1000 else 0L
                         applyGain(y, if (vpLow) attenGain else 1f)
+                        if (warm) java.util.Arrays.fill(y, 0f)
                         val t2 = System.nanoTime()
                         lastSynMs = (t2 - t1) / 1_000_000
                         val emitted = emit(y)
                         val t3 = System.nanoTime()
-                        blockTrace?.let { cb -> runCatching { cb(inEnd, block.samples, tAvail, t0, t3, false) } }
+                        blockTrace?.let { cb -> runCatching { cb(inEnd, block.samples, tAvail, t0, t3, warm) } }
                         val lag = (t3 - tAvail) / 1_000_000
                         if (trace) {
                             val tailLevels = if (decision == RvcSpeechGate.Decision.TAIL && emitted != null)
@@ -2055,21 +2122,21 @@ class LiveRvc(private val open0: (String) -> Any?) {
                             val vocTag = if (usedVoc && voc != null) "(前半${lastPreMs}+${voc?.kind}声码器${lastDecMs})" else ""
                             var pk = 0f; for (v in y) pk = maxOf(pk, kotlin.math.abs(v))
                             L.m("live 块#$id in=${"%.0f".format(db)}dB 等待=${waitFeat}ms 重采样=${(tH - t0) / 1_000_000} hubert=${(tR - tH) / 1_000_000}${if (idxMs > 0) "(检索 $idxMs)" else ""} rmvpe=${(tE - tR) / 1_000_000}$f0Tag 特征=${featMs}${if (nProt >= 0) " 保护=$nProt" else ""} " +
-                                "排队=${(t1 - tQ) / 1_000_000} 合成=$lastSynMs$vocTag 推送=${(t3 - t2) / 1_000_000} 就绪到推送=${lag}ms 浊音帧=$voiced/$T 峰值=${"%.2f".format(pk)} 在途=${blockOrder.pending} blockMs=$blockMs gate=$decision " +
+                                "排队=${(t1 - tQ) / 1_000_000} 合成=$lastSynMs$vocTag 推送=${(t3 - t2) / 1_000_000} 就绪到推送=${lag}ms 浊音帧=$voiced/$T 峰值=${"%.2f".format(pk)} 在途=${blockOrder.pending} blockMs=$blockMs gate=${if (warm) "WARM" else decision} " +
                                 "inputDenoiseUs=$inputDenoiseUs decimateUs=${(tH - beforeResample) / 1000} synthModelUs=${(afterModel - t1) / 1000} synthTailUs=${(t2 - afterModel) / 1000} outputDenoiseUs=$outputDenoiseUs$tailLevels")
                         }
                         // 特征与合成分线程流水，吞吐只看较慢的一段是否超过块长；端到端只是延迟，超过 2 倍块长才提示。5 s 内最多一条
                         val slow = if (serialBlock) featMs + lastSynMs else maxOf(featMs, lastSynMs)
                         val nowW = System.currentTimeMillis()
-                        if ((slow > blockMs || lag > blockMs * 2) && nowW - lastOverWarn > 5000) {
+                        if (!warm && (slow > blockMs || lag > blockMs * 2) && nowW - lastOverWarn > 5000) {
                             lastOverWarn = nowW
                             if (slow > blockMs) L.w("live 块#$id 吞吐超预算：${if (serialBlock) "特征+合成" else if (featMs >= lastSynMs) "特征" else "合成"} ${slow}ms > 块长 ${blockMs}ms，会积压/断音")
                             else L.w("live 块#$id 延迟偏高：就绪到推送 ${lag}ms（块长 ${blockMs}ms）")
                         }
                         lastLagMs = lag
                         if (protectFirstSpeech && emitted != null && decision == RvcSpeechGate.Decision.ACTIVE) awaitingSpeechAfterQuiet = false
-                        record(featMs, lastSynMs, lag, blockMs, slow, lag + inQueueMs)
-                        if (replay != null) {
+                        if (!warm) record(featMs, lastSynMs, lag, blockMs, slow, lag + inQueueMs)
+                        if (warm) { /* 保温块不计入统计 / 降档判断 */ } else if (replay != null) {
                             replaySamples += ReplaySample(lag, featMs, lastSynMs, waitFeat, (t1 - tQ) / 1_000_000,
                                 (tH - t0) / 1_000_000, (tR - tH) / 1_000_000, (tE - tR) / 1_000_000,
                                 (t3 - t2) / 1_000_000, if (usedVoc) lastPreMs else 0, if (usedVoc) lastDecMs else 0)
@@ -2078,7 +2145,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                         }
                         // ADPF：关键路径（串行看两段之和，并行看较慢一段），目标默认 = 块长 × 60%（RvcAdpf；开关关掉 = 整块）
                         hint.report(slow * 1_000_000L, RvcAdpf.targetNs(blockMs, adpfTight), affinity.stageTids, activeHintHelpers())
-                        if (decision == RvcSpeechGate.Decision.TAIL) expireRuntimeTrial(blockMs)
+                        if (decision == RvcSpeechGate.Decision.TAIL || warm) expireRuntimeTrial(blockMs)
                         else observeRuntimeSchedule(id, t3, blockMs, serialBlock)
                     } catch (t: Throwable) {
                         L.e("live netg", t)
@@ -2218,26 +2285,134 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     /** 骁龙 NPU 跑 HuBERT：成功就替换 CPU 会话，返回新的特征耗时 */
     private fun tryNpuHubert(featMs: Long): Long {
+        if (MtkVocoder.supported) return tryMtkHubert(featMs)
         val dir = runCatching { qnnDirProvider?.invoke() }.getOrNull() ?: return featMs
         val f = open(ModelStore.HUBERT) as? File ?: return featMs
         if (!QnnVocoder.init(dir)) return featMs
         val cpu = hubert ?: return featMs
         val t = System.nanoTime()
-        val s = QnnHubert.open(env, dir, f, 16320, cpu, featOut()) ?: run { if (QnnHubert.knownBad(f) != null) hubNpuNote = "HuBERT NPU：本机不支持"; return featMs }
-        val z = FloatArray(16320) { (Math.random().toFloat() - 0.5f) * 0.1f }
+        // alpha.7 第六版：先试静态图（QnnHubStatic，同音高做法）；它不可用时才走第一版改写（多数机型第一版已被判定不支持）
+        val want = featOut()
+        if (want !in cpu.outputNames) { L.w("live 骁龙 NPU HuBERT：当前 CPU HuBERT 没有 $want 输出，跳过"); return featMs }
+        val samples = mtkHubSamples()
+        var stDesc = ""
+        val st = runCatching { QnnHubStatic.open(env, dir, f, emb, samples) { x -> ortHubertFlat(cpu, x, want).first } }
+            .onFailure { L.e("骁龙 NPU HuBERT 静态图失败", it) }.getOrNull()
+        val s = st?.also { stDesc = it.desc }?.session
+            ?: QnnHubert.open(env, dir, f, 16320, cpu, want) ?: run { hubNpuNote = if (QnnHubert.knownBad(f) != null) "HuBERT NPU：本机不支持" else "HuBERT NPU：本机不可用"; return featMs }
+        val z = samples.first()
         var ms = 0L
         // phone15：试跑出错（如 QNN 6033）时必须关掉这个 QNN 会话再抛出。以前直接抛出、会话泄漏，HTP 资源不释放，
         // 紧接着 NPU 声码器试跑就报 6031（11-28 21:42 性能测试），于是性能测试把声码器钉成了 ORT 整图
         try {
             QnnHubert.run(env, s, z, featOut())
             repeat(3) { val a = System.nanoTime(); QnnHubert.run(env, s, z, featOut()); ms += System.nanoTime() - a }
-        } catch (e: Throwable) { runCatching { s.close() }; QnnHubert.markBad(f, "试跑出错：${e.message ?: e.javaClass.simpleName}"); hubNpuNote = "HuBERT NPU：本机不支持"; throw e }
+        } catch (e: Throwable) {
+            runCatching { s.close() }
+            if (st == null) QnnHubert.markBad(f, "试跑出错：${e.message ?: e.javaClass.simpleName}")
+            hubNpuNote = "HuBERT NPU：本机不支持"; throw e
+        }
         ms /= 3_000_000
-        L.i("live NPU HuBERT 就绪：${ms}ms（CPU ${hubMs}ms），用时 ${(System.nanoTime() - t) / 1_000_000}ms")
-        if (hubMs > 0 && ms >= hubMs) { L.w("live NPU HuBERT 不比 CPU 快，不用"); s.close(); return featMs }
+        L.i("live ${if (st != null) "骁龙 NPU HuBERT（静态图）" else "NPU HuBERT"} 就绪：${ms}ms（CPU ${hubMs}ms），用时 ${(System.nanoTime() - t) / 1_000_000}ms${if (stDesc.isNotEmpty()) "；$stDesc" else ""}")
+        // 用户明确选了 NPU：不明显变慢就用（同天玑；实时变声里 CPU HuBERT 和合成抢核）
+        if (hubMs > 0 && ms >= hubMs * 2) { L.w("live NPU HuBERT 比 CPU 慢一倍以上，不用"); s.close(); hubNpuNote = "HuBERT NPU：比 CPU 慢，未用"; return featMs }
         hubert = s; hubertNpu = true; runCatching { cpu.closeOwned() }
+        hubNpuNote = "HuBERT 骁龙 NPU ${ms}ms"
         val nf = if (hubMs > 0) featMs - hubMs + ms else featMs
         benchFeatMs = nf; hubMs = ms
+        return nf
+    }
+
+    /** 天玑 NPU HuBERT（alpha.7 测试中）；CPU 会话 hubert 仍保留（出错时直接改用，也给 v1/v2 切换用） */
+    @Volatile private var mtkHub: MtkHubert.Hub? = null
+
+    /** 校验用：测速人声里取 3 段 1.02 s，降到 16 kHz（与 v1 头校验同法）；读不到就用弱噪声 */
+    private fun mtkHubSamples(): List<FloatArray> {
+        val s = runCatching { BenchmarkSpeech.read48k() }.getOrNull()
+        val n48 = MtkHubert.N_IN * 3
+        if (s == null || s.size < n48) return listOf(java.util.Random(7).let { r -> FloatArray(MtkHubert.N_IN) { (r.nextFloat() - 0.5f) * 0.1f } })
+        return listOf(1, 2, 3).map { q ->
+            val off = (s.size - n48) * q / 4
+            FloatArray(MtkHubert.N_IN) { i -> val j = off + 3 * i; (s[j].toInt() + s[j + 1] + s[j + 2]) / (3f * 32768) }
+        }
+    }
+
+    /** 天玑 NPU 跑 HuBERT：成功就在 runHubert 里替代 CPU 会话，返回新的特征耗时 */
+    private fun tryMtkHubert(featMs: Long): Long {
+        val dim = emb
+        if (mtkHub?.dim == dim) return featMs
+        runCatching { mtkHub?.close() }; mtkHub = null
+        val f = open(ModelStore.HUBERT) as? File ?: return featMs
+        val cpu = hubert ?: return featMs
+        val want = if (dim == 256) "feat9" else "feat"
+        if (want !in cpu.outputNames) { L.w("live 天玑 NPU HuBERT：当前 CPU HuBERT 没有 $want 输出，跳过"); return featMs }
+        val t = System.nanoTime()
+        val samples = mtkHubSamples()
+        val h = MtkHubert.open(f, dim, samples) { x -> ortHubertFlat(cpu, x, want).first }
+            ?: run { hubNpuNote = "HuBERT NPU：本机不可用"; return featMs }
+        var ms = 0L
+        try {
+            val x = samples.first(); h.run(x)
+            repeat(3) { val a = System.nanoTime(); h.run(x); ms += System.nanoTime() - a }
+        } catch (e: Throwable) { runCatching { h.close() }; hubNpuNote = "HuBERT NPU：试跑出错"; throw e }
+        ms /= 3_000_000
+        L.i("live 天玑 NPU HuBERT 就绪：${ms}ms（CPU ${hubMs}ms），用时 ${(System.nanoTime() - t) / 1_000_000}ms；${h.desc}")
+        // 用户明确选了 NPU：不明显变慢就用（实时变声里 CPU HuBERT 和合成抢核，实测比单独测速慢 1.5–2.5 倍）
+        if (hubMs > 0 && ms >= hubMs * 2) { L.w("live 天玑 NPU HuBERT 比 CPU 慢一倍以上，不用"); h.close(); hubNpuNote = "HuBERT NPU：比 CPU 慢，未用"; return featMs }
+        mtkHub = h; hubNpuNote = "HuBERT 天玑 NPU ${ms}ms"
+        val nf = if (hubMs > 0) featMs - hubMs + ms else featMs
+        benchFeatMs = nf; hubMs = ms
+        return nf
+    }
+
+    /** 天玑 NPU RMVPE（alpha.7 测试中）：卷积段在 NPU，GRU 尾段是单独的小 ORT 会话；CPU 的 RMVPE 会话 f0 仍保留 */
+    @Volatile private var mtkRm: NpuRmvpe? = null
+    @Volatile private var mtkRmWarnT = -1
+
+    private fun noteRm(s: String) { hubNpuNote = listOf(hubNpuNote, s).filter { it.isNotEmpty() }.joinToString(" · ") }
+
+    /** ORT 跑完整 RMVPE：padMel 之后的 [mel][帧] → salience [t·360] */
+    private fun ortRmvpeFlat(s: OrtSession, flat: FloatArray, total: Int): FloatArray {
+        OnnxTensor.createTensor(env, RvcFeatureInput.fill(flat), longArrayOf(1, 128, total.toLong())).use { tin ->
+            s.run(mapOf(s.inputNames.first() to tin)).use { res -> return (res.get(0) as OnnxTensor).floatBuffer.takeCopiedFloats() }
+        }
+    }
+
+    /** 天玑 NPU 跑 RMVPE 卷积段：成功就在 runRmvpe 里替代 CPU 会话（帧数相同时），返回新的特征耗时 */
+    private fun tryMtkRmvpe(featMs: Long): Long {
+        val cpu = f0?.takeIf { it.kind == 0 }?.s ?: return featMs
+        val samples = mtkHubSamples()
+        val mels = samples.map { Rmvpe.padMel(Mel.logMel(it)) }
+        val frames = Mel.logMel(samples[0])[0].size
+        val t = mels[0].second
+        // 复用上次的 NPU 音高（重启变声 / 换音色）：日志摘要里照样写上
+        if (mtkRm?.t == t) { noteRm("音高${if (MtkVocoder.supported) "天玑" else "骁龙"} NPU（沿用）"); return featMs }
+        runCatching { mtkRm?.close() }; mtkRm = null
+        val f = open(ModelStore.RMVPE) as? File ?: return featMs
+        val t0 = System.nanoTime()
+        val refF: (FloatArray) -> FloatArray = { flat -> ortRmvpeFlat(cpu, flat, t) }
+        val mkTail: (File) -> OrtSession = { tf -> affinity.featurePool(effF) { OrtLoad.create(env, tf.absolutePath) { sessionOptions(effF, true) } } }
+        val closeTail: (OrtSession) -> Unit = { s -> s.closeOwned() }
+        val who = if (MtkVocoder.supported) "天玑" else "骁龙"
+        val rm: NpuRmvpe = (if (MtkVocoder.supported) MtkRmvpe.open(f, t, env, mels.map { it.first }, frames, refF, mkTail, closeTail)
+            else {
+                val dir = runCatching { qnnDirProvider?.invoke() }.getOrNull()
+                if (dir == null || !QnnVocoder.init(dir)) { noteRm("音高 NPU：还没有 NPU 组件"); return featMs }
+                QnnRmvpe.open(env, dir, f, t, mels.map { it.first }, frames, refF, mkTail, closeTail)
+            }) ?: run { noteRm("音高 NPU：本机不可用"); return featMs }
+        mtkRm = rm
+        var ms = 0L
+        try {
+            val x = samples[0]; runF0(x)
+            repeat(3) { val a = System.nanoTime(); runF0(x); ms += System.nanoTime() - a }
+        } catch (e: Throwable) { mtkRm = null; runCatching { rm.close() }; noteRm("音高 NPU：试跑出错"); throw e }
+        if (mtkRm !== rm) { noteRm("音高 NPU：试跑出错"); return featMs }
+        ms /= 3_000_000
+        L.i("live ${who} NPU 音高（RMVPE）就绪：${ms}ms（含 mel；CPU ${f0Ms}ms），用时 ${(System.nanoTime() - t0) / 1_000_000}ms；${rm.desc}")
+        if (f0Ms > 0 && ms >= f0Ms * 2) { L.w("live ${who} NPU 音高比 CPU 慢一倍以上，不用"); mtkRm = null; rm.close(); noteRm("音高 NPU：比 CPU 慢，未用"); return featMs }
+        noteRm("音高${who} NPU ${ms}ms")
+        val nf = if (f0Ms > 0) featMs - f0Ms + ms else featMs
+        benchFeatMs = nf; f0Ms = ms
         return nf
     }
 
@@ -2246,23 +2421,42 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     private fun runHubert(x: FloatArray, ix: micmask.core.FaissIvfIndex? = null, rate: Float = 0f,
                           s: OrtSession = hubert!!, dimension: Int = emb, keepRaw: Boolean = false): HubertOut {
+        // alpha.7：天玑 NPU HuBERT（只在「HuBERT 用 NPU」打开且编译、校验都过时有）；出错就关掉，本次及以后改用 CPU 会话
+        val mh = mtkHub
+        val npuFlat = if (mh != null && s === hubert && mh.dim == dimension && x.size == mh.n) runCatching { mh.run(x) }
+            .onFailure { e ->
+                L.e("live 天玑 NPU HuBERT 推理出错，改用 CPU", e)
+                mtkHub = null; runCatching { mh.close() }; hubNpuNote = "HuBERT NPU：运行出错，已改用 CPU"
+            }.getOrNull() else null
+        val flat: FloatArray; val d: Int
+        if (npuFlat != null) { flat = npuFlat; d = dimension }
+        else {
+            val want = (if (dimension == 256) "feat9" else "feat").takeIf { it in s.outputNames } ?: s.outputNames.first()
+            val r = ortHubertFlat(s, x, want); flat = r.first; d = r.second
+        }
+        val t = flat.size / d
+        require(flat.size.toLong() == t.toLong() * d) { "HuBERT 输出形状异常" }
+        var indexMs = 0L
+        val mixed = if (ix != null && rate > 0.01f) {
+            val rows = Array(t) { i -> flat.copyOfRange(i * d, (i + 1) * d) }
+            val started = System.nanoTime()
+            ix.mix(rows, rate).also { indexMs = (System.nanoTime() - started) / 1_000_000 }
+        } else null
+        val raw = if (keepRaw && mixed != null) packHubertPhone(flat, d, T, dimension) else null
+        return HubertOut(packHubertPhone(flat, d, T, dimension, mixed), indexMs, raw)
+    }
+
+    /** ORT 跑 HuBERT，返回 [T·D] 展平输出和 D */
+    private fun ortHubertFlat(s: OrtSession, x: FloatArray, want: String): Pair<FloatArray, Int> {
         val name = s.inputNames.first()
         OnnxTensor.createTensor(env, RvcFeatureInput.fill(x), longArrayOf(1, x.size.toLong())).use { tin ->
-            val want = (if (dimension == 256) "feat9" else "feat").takeIf { it in s.outputNames } ?: s.outputNames.first()
             s.run(mapOf(name to tin), setOf(want)).use { res ->
                 val o = res.get(0) as OnnxTensor
                 val sh = (o.info as TensorInfo).shape
                 val t = sh[1].toInt(); val d = sh[2].toInt()
                 val flat = o.floatBuffer.takeCopiedFloats()
                 require(flat.size.toLong() == t.toLong() * d) { "HuBERT 输出形状异常" }
-                var indexMs = 0L
-                val mixed = if (ix != null && rate > 0.01f) {
-                    val rows = Array(t) { i -> flat.copyOfRange(i * d, (i + 1) * d) }
-                    val started = System.nanoTime()
-                    ix.mix(rows, rate).also { indexMs = (System.nanoTime() - started) / 1_000_000 }
-                } else null
-                val raw = if (keepRaw && mixed != null) packHubertPhone(flat, d, T, dimension) else null
-                return HubertOut(packHubertPhone(flat, d, T, dimension, mixed), indexMs, raw)
+                return flat to d
             }
         }
     }
@@ -2345,6 +2539,17 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val nMels = mel.size
         val frames = mel[0].size
         val (flat, total) = Rmvpe.padMel(mel)
+        // alpha.7：天玑 NPU 音高（帧数与图一致时）；出错就关掉，本次及以后改用 CPU 会话
+        val rm = mtkRm
+        if (rm != null) {
+            if (rm.t == total) {
+                val r = runCatching { rm.run(flat) }.onFailure { e ->
+                    L.e("live 天玑 NPU 音高推理出错，改用 CPU", e)
+                    mtkRm = null; runCatching { rm.close() }; noteRm("音高 NPU：运行出错，已改用 CPU")
+                }.getOrNull()
+                if (r != null) return Rmvpe.decode(r, frames, 360)
+            } else if (mtkRmWarnT != total) { mtkRmWarnT = total; L.w("live 天玑 NPU 音高：本次 ${total} 帧与图（${rm.t} 帧）不同，这段用 CPU") }
+        }
         val name = s.inputNames.first()
         OnnxTensor.createTensor(env, RvcFeatureInput.fill(flat), longArrayOf(1, nMels.toLong(), total.toLong())).use { tin ->
             s.run(mapOf(name to tin)).use { res ->
@@ -2476,6 +2681,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     /** 骁龙 NPU 声码器通路：QNN 库在注入进程里才有（qnnDir） */
     private fun buildNpu(f: Any?, owner: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray): VocPath? {
         npuGrey.set(null)
+        if (MtkVocoder.supported) return buildMtk(f, owner, ph, pi, pf)
         val dir = runCatching { qnnDirProvider?.invoke() }.onFailure { L.e("live NPU：取 QNN 组件失败", it) }.getOrNull() ?: run { if (vocoder == 3) L.w("live NPU 声码器：没有 QNN 组件（在 AI 页「高级」里下载）或本机不支持"); return null }
         if (f !is File) return null
         if (!QnnVocoder.init(dir)) return null
@@ -2499,6 +2705,37 @@ class LiveRvc(private val open0: (String) -> Any?) {
             // alpha.31：「NPU 过载退 NEON」关时不记灰区 SNR → 下游按 alpha.27 逻辑（不进灰区判断）
             if (dec == null) { npuGrey.set(if (npuGreyNeon) QnnVocoder.lastRejectSnr() else null); pre.closeOwned(); return null }
             L.i("live NPU 声码器就绪 ${f.name}：${dec.desc}，用时 ${(System.nanoTime() - t) / 1_000_000}ms")
+            return VocPath(owner, pre, sp, dec.desc, "NPU", { a, b, c, d -> dec.run(a, b, c, d) }, { dec.close() })
+        } catch (e: Throwable) { pre.closeOwned(); throw e }
+    }
+
+    @Volatile private var mtkAutoNoted = false
+
+    /** 天玑 NPU 声码器通路（LiteRT，2.1.4-alpha.7 测试中）：只在声码器设为 NPU 时用，自动模式不试 */
+    private fun buildMtk(f: Any?, owner: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray): VocPath? {
+        if (vocoder != 3) {
+            if (!mtkAutoNoted) { mtkAutoNoted = true; L.i("live 天玑 NPU 声码器：测试阶段只在「声码器」设为 NPU 时使用，自动模式不试") }
+            return null
+        }
+        if (f !is File) return null
+        val t = System.nanoTime()
+        val (sp, pre) = splitFor(f, owner) ?: return null
+        try {
+            val probe = VocPath(owner, pre, sp, "", "probe", { _, _, _, _ -> FloatArray(0) }, {})
+            val zl = preRun(probe, ph, pi, pf).zl
+            val samples = checkInputs(ph.size).map { (cp, cpi, cpf) ->
+                val o = preRun(probe, cp, cpi, cpf)
+                check(o.zl == zl) { "前半图 z 帧数不一致 ${o.zl} != $zl" }
+                Triple(o.z, o.har, o.cond)
+            }
+            var ref: NeonVocoder.Dec? = null
+            val dec = try {
+                MtkVocoder.open(sp, zl, samples) { a, b, c, d ->
+                    (ref ?: NeonVocoder.open(sp.blob, effS, false).also { ref = it }).run(a, b, c, d)
+                }
+            } finally { runCatching { ref?.close() } }
+            if (dec == null) { npuGrey.set(if (npuGreyNeon) MtkVocoder.lastRejectSnr() else null); pre.closeOwned(); return null }
+            L.i("live 天玑 NPU 声码器就绪 ${f.name}：${dec.desc}，用时 ${(System.nanoTime() - t) / 1_000_000}ms")
             return VocPath(owner, pre, sp, dec.desc, "NPU", { a, b, c, d -> dec.run(a, b, c, d) }, { dec.close() })
         } catch (e: Throwable) { pre.closeOwned(); throw e }
     }
