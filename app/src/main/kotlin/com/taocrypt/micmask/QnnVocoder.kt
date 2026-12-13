@@ -90,13 +90,24 @@ object QnnVocoder {
         val up: Int, val dn: Int, val off: Int, val perFrame: Int, val h: FloatArray,
     )
 
-    fun parse(blob: File): Spec {
-        val b = ByteBuffer.wrap(blob.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+    private val NO_W = FloatArray(0)
+
+    /**
+     * 解析 MMVOC16。[weights]=false 时只读结构（形状、步长、48k 尾巴），卷积权重留空：
+     * 已有 QNN / 天玑缓存时运行只用这些，不再把整份 fp32 权重放进 Java 堆
+     * （注入进程堆上限 512 MB，热切换时新旧音色并存会 OOM，12-13 iQOO Neo9 Pro 实测）。
+     * 文件用 mmap 读，不再 readBytes 整份进堆。
+     */
+    fun parse(blob: File, weights: Boolean = true): Spec {
+        val b = VocoderSplit.map(blob).order(ByteOrder.LITTLE_ENDIAN)
         val magic = ByteArray(8).also { b.get(it) }
         require(String(magic, Charsets.ISO_8859_1) == "MMVOC16\u0000") { "不是 MMVOC16" }
         require(b.int == VocoderSplit.FORMAT) { "MMVOC16 版本不符" }
         fun i() = b.int
-        fun f16(n: Int) = FloatArray(n) { VocoderSplit.halfToFloat(b.short.toInt() and 0xffff) }
+        fun f16(n: Int): FloatArray {
+            if (!weights) { b.position(b.position() + 2 * n); return NO_W }
+            return FloatArray(n) { VocoderSplit.halfToFloat(b.short.toInt() and 0xffff) }
+        }
         fun f32(n: Int) = FloatArray(n) { b.float }
         val cin = i(); val c0 = i(); val ns = i(); val nk = i(); val rb1 = i() == 1; val upp = i()
         val pk = i(); val ppad = i()
@@ -341,14 +352,13 @@ object QnnVocoder {
             rejectSnr.set(prevSnr); return null
         }
         if (recheck) L.i("NPU 声码器：旧结论 SNR ${"%.1f".format(prevSnr)} dB 在灰区（${FAIL_SNR_DB}–${CHECK_SNR_DB}），按新规则（固定样本 + 滞回）重判一次")
-        val sp = parse(split.blob)
         val hasCond = split.cond != null
         val t0 = System.nanoTime()
         var genMs = 0L
         if (!ctx.isFile || ctx.length() == 0L) {
             val g = File(base.path + ".dec.onnx")
             try {
-                writeGraph(sp, t, hasCond, g)
+                writeGraph(parse(split.blob, weights = true), t, hasCond, g)
                 env.createSession(g.absolutePath, qnnOpts(dir, ctx)).close()
             } catch (e: Throwable) {
                 ctx.delete()
@@ -359,6 +369,7 @@ object QnnVocoder {
             genMs = (System.nanoTime() - t0) / 1_000_000
             L.i("NPU 声码器：已生成 QNN 上下文 ${ctx.name}（${ctx.length() shr 10} KB，${genMs}ms）")
         }
+        val sp = parse(split.blob, weights = false)   // 运行只要结构，权重已在 QNN 上下文里
         val t1 = System.nanoTime()
         val s = try { env.createSession(ctx.absolutePath, qnnOpts(dir, null)) } catch (e: Throwable) {
             L.e("NPU 声码器：从缓存加载失败，删缓存下次重建", e); ctx.delete(); return null

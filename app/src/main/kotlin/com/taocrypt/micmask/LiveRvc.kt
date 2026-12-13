@@ -1703,8 +1703,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
             L.i("live 热切换：已换上 $pick（ORT 整图出声，块长 ${BLOCK * 10}ms），从开始切换到出声 ${ms(t0)}ms，旧音色一直出声到换上为止")
             onLive()
             if (!wantVoc) return null
-            // 已在后台准备过（npuFirst）且结果是「不可用」：原逻辑就是留在 ORT 整图，不再重试一遍
-            if (early != null) return null
+            // 已在后台准备过（npuFirst）且结果是「不可用」：原逻辑就是留在 ORT 整图，不再重试一遍。
+            // 例外：因 Java 堆不够（新旧音色并存）失败的，旧音色此时已释放，重试一次（12-13 iQOO Neo9 Pro 热切换杂音）
+            val oomRetry = early?.oom == true && !stale()
+            if (early != null && !oomRetry) return null
+            if (oomRetry) {
+                System.gc()
+                L.i("live 热切换：旧音色已释放（${NeonVocoder.heapLine()}），重试新音色的 NPU 声码器，期间 ORT 整图出声")
+                onLog("重试 NPU 声码器 …")
+            }
             // ---- 阶段 2：后台准备 NEON / NPU 声码器（与推理并行，测速偏慢但两边同样偏慢）
             val tv = System.nanoTime()
             val ortMs = if (liveBackend == null && vocoder == 0 && !stale()) runCatching {
@@ -1713,7 +1720,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val cands = ArrayList<Pair<VocPath, Long>>()
             var grey: Double? = null
             var greyPick: VocPath? = null
-            if (prep != null) {
+            if (prep != null && !oomRetry) {
                 // 超时没等到的后台准备：等它做完再按原来的方式换上（期间 ORT 整图出声）
                 val r = awaitNativeWork { prep.get() }
                 r.vp?.let { vp -> cands += vp to r.ms; if (r.grey != null) greyPick = vp }
@@ -1762,7 +1769,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     }
 
     /** 热切换后台准备的声码器（rt-overload）：[vp] = null 表示不可用；[grey] = NPU 灰区退到 NEON / ORT 时的校验 SNR */
-    private class HotVoc(val vp: VocPath?, val ms: Long, val grey: Double?)
+    private class HotVoc(val vp: VocPath?, val ms: Long, val grey: Double?, val oom: Boolean = false)
 
     /**
      * 热切换前在后台（live-hot-voc 线程）给新音色准备 NPU 声码器并试跑；NPU 校验落在灰区时改试 NEON fp16，跟得上才用。
@@ -1771,7 +1778,14 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private fun prepareHotNpu(f: Any?, ns: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray, frames: Int,
                               bench: (VocPath) -> Long?): HotVoc {
         val blockMs = (frames - XF_FR) * 10
-        val npu = runCatching { buildNpu(f, ns, ph, pi, pf) }.onFailure { L.e("live NPU 声码器准备失败", it) }.getOrNull()
+        NeonVocoder.lastOom = false
+        var oom = false
+        val npu = runCatching { buildNpu(f, ns, ph, pi, pf) }.onFailure {
+            if (it is OutOfMemoryError) oom = true
+            L.e("live NPU 声码器准备失败${if (it is OutOfMemoryError) "（内存不足：${NeonVocoder.heapLine()}，旧音色释放后重试）" else ""}", it)
+        }.getOrNull()
+        if (NeonVocoder.lastOom) oom = true
+        if (npu == null && oom) return HotVoc(null, 0, null, oom = true)
         if (npu != null) {
             val ms = bench(npu) ?: run { npu.close(); return HotVoc(null, 0, null) }
             return HotVoc(npu, ms, null)

@@ -89,6 +89,23 @@ object VocoderSplit {
         var raw: Field? = null; var floatData: Field? = null; var int32Data: Field? = null; var int64Data: Field? = null
         var external = false
         val count: Long get() = dims.fold(1L) { a, d -> a * d }
+        /** 与 [values] 同语义，直接读成 float（权重用；不经 DoubleArray，省一半以上临时内存） */
+        fun floats(): FloatArray {
+            if (external) throw Unsupported("外部数据初始化器 $name")
+            val r = raw
+            if (r == null || type == 6 || type == 7 || type == 11) return values().let { v -> FloatArray(v.size) { v[it].toFloat() } }
+            val n = count.toInt(); val out = FloatArray(n)
+            val bb = b.duplicate().order(ByteOrder.LITTLE_ENDIAN); val p = r.vStart
+            when (type) {
+                1 -> for (i in 0 until n) out[i] = bb.getFloat(p + 4 * i)
+                2 -> for (i in 0 until n) out[i] = (bb.get(p + i).toInt() and 0xff).toFloat()
+                3 -> for (i in 0 until n) out[i] = bb.get(p + i).toFloat()
+                10 -> for (i in 0 until n) out[i] = halfToFloat(bb.getShort(p + 2 * i).toInt() and 0xffff)
+                else -> throw Unsupported("不支持的张量类型 $type（$name）")
+            }
+            return out
+        }
+
         /** 整数/浮点统一读成 double（int8/uint8/int32/int64/float/float16） */
         fun values(): DoubleArray {
             if (external) throw Unsupported("外部数据初始化器 $name")
@@ -237,24 +254,24 @@ object VocoderSplit {
     private fun Model.weight(name: String, shape: List<Long>? = null): Pair<FloatArray, List<Long>> {
         const(name)?.let { t ->
             if (t.type != 1 && t.type != 10) throw Unsupported("权重 $name 类型 ${t.type}")
-            return t.values().let { v -> FloatArray(v.size) { v[it].toFloat() } } to t.dims
+            return t.floats() to t.dims
         }
         val dq = producer[name] ?: throw Unsupported("找不到权重 $name")
         if (dq.op != "DequantizeLinear") throw Unsupported("权重 $name 来自 ${dq.op}")
         val q = const(dq.inputs[0]) ?: throw Unsupported("量化权重 ${dq.inputs[0]} 不是常量")
         val sc = const(dq.inputs[1]) ?: throw Unsupported("scale 不是常量")
         val zp = dq.inputs.getOrNull(2)?.takeIf { it.isNotEmpty() }?.let { const(it) ?: throw Unsupported("zero point 不是常量") }
-        val qv = q.values(); val sv = sc.values(); val zv = zp?.values()
+        // 量化值原地反量化：只占一份 FloatArray（原来 DoubleArray + FloatArray，12-13 热切换 OOM）
+        val out = q.floats(); val sv = sc.values(); val zv = zp?.values()
         val dims = q.dims
-        val out = FloatArray(qv.size)
         if (sv.size == 1) {
             val z = zv?.get(0) ?: 0.0
-            for (i in qv.indices) out[i] = ((qv[i] - z) * sv[0]).toFloat()
+            for (i in out.indices) out[i] = ((out[i] - z) * sv[0]).toFloat()
         } else {
             var axis = dq.int("axis", 1).toInt(); if (axis < 0) axis += dims.size
             val n = dims[axis].toInt(); if (sv.size != n) throw Unsupported("逐通道 scale 长度不符 $name")
             val inner = dims.drop(axis + 1).fold(1L) { a, d -> a * d }.toInt()
-            for (i in qv.indices) { val c = (i / inner) % n; out[i] = ((qv[i] - (zv?.get(c) ?: 0.0)) * sv[c]).toFloat() }
+            for (i in out.indices) { val c = (i / inner) % n; out[i] = ((out[i] - (zv?.get(c) ?: 0.0)) * sv[c]).toFloat() }
         }
         if (shape != null && shape != dims) throw Unsupported("权重 $name 形状 $dims ≠ $shape")
         return out to dims
@@ -276,19 +293,33 @@ object VocoderSplit {
         return ConvW(w, dims, b, k, n.ints("dilations").firstOrNull() ?: 1, pads[0], n.ints("strides").firstOrNull() ?: 1)
     }
 
-    private class Out {
-        val o = java.io.ByteArrayOutputStream()
-        private val tmp = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-        fun i32(v: Int) { tmp.clear(); tmp.putInt(v); o.write(tmp.array(), 0, 4) }
-        fun f16(a: FloatArray) { val bb = ByteBuffer.allocate(a.size * 2).order(ByteOrder.LITTLE_ENDIAN); for (x in a) bb.putShort(floatToHalf(x).toShort()); o.write(bb.array()) }
-        fun f32(a: FloatArray) { val bb = ByteBuffer.allocate(a.size * 4).order(ByteOrder.LITTLE_ENDIAN); for (x in a) bb.putFloat(x); o.write(bb.array()) }
-        fun raw(s: String) = o.write(s.toByteArray(Charsets.ISO_8859_1))
+    /** blob 输出：给了文件就直接流式写盘（不在堆里攒整份 blob），否则攒成 ByteArray（CLI 用） */
+    private class Out(file: File?) : java.io.Closeable {
+        private val mem = if (file == null) java.io.ByteArrayOutputStream() else null
+        private val o: java.io.OutputStream = mem ?: java.io.BufferedOutputStream(FileOutputStream(file!!), 1 shl 16)
+        var size = 0L; private set
+        private val chunk = ByteBuffer.allocate(1 shl 14).order(ByteOrder.LITTLE_ENDIAN)
+        private fun flushChunk() { if (chunk.position() > 0) { o.write(chunk.array(), 0, chunk.position()); size += chunk.position(); chunk.clear() } }
+        fun i32(v: Int) { if (chunk.remaining() < 4) flushChunk(); chunk.putInt(v) }
+        fun f16(a: FloatArray) { for (x in a) { if (chunk.remaining() < 2) flushChunk(); chunk.putShort(floatToHalf(x).toShort()) } }
+        fun f32(a: FloatArray) { for (x in a) { if (chunk.remaining() < 4) flushChunk(); chunk.putFloat(x) } }
+        fun raw(s: String) { flushChunk(); val b = s.toByteArray(Charsets.ISO_8859_1); o.write(b); size += b.size }
+        fun bytes(): ByteArray { flushChunk(); return mem?.toByteArray() ?: ByteArray(0) }
+        override fun close() { flushChunk(); o.close() }
     }
 
     private fun need(c: Boolean, msg: () -> String) { if (!c) throw Unsupported(msg()) }
 
-    /** 分析并提取。失败抛 [Unsupported]（调用方回退 ORT 整图）。 */
-    fun plan(buf: ByteBuffer): Plan {
+    /**
+     * 分析并提取。失败抛 [Unsupported]（调用方回退 ORT 整图）。
+     * 给 [blobOut] 时 blob 直接写进该文件，返回的 [Plan.blob] 为空数组。
+     */
+    fun plan(buf: ByteBuffer, blobOut: File? = null): Plan {
+        val o = Out(blobOut)
+        try { return plan0(buf, o) } finally { o.close() }
+    }
+
+    private fun plan0(buf: ByteBuffer, o: Out): Plan {
         val m = parse(buf)
         val pre = m.node("/dec/conv_pre/Conv") ?: throw Unsupported("没找到 dec/conv_pre（不是 RVC 流式合成器？）")
         val post = m.node("/dec/conv_post/Conv") ?: throw Unsupported("没找到 dec/conv_post")
@@ -320,14 +351,13 @@ object VocoderSplit {
         val rb1 = m.node("/dec/resblocks.0/convs1.0/Conv") != null
         need(rb1 || m.node("/dec/resblocks.0/convs.0/Conv") != null) { "认不出 resblock 结构" }
 
-        val o = Out()
         o.raw("MMVOC16\u0000"); o.i32(FORMAT)
         val cp = m.conv(pre)
         val c0 = cp.dims[0].toInt(); val cin = cp.dims[1].toInt()
         val rates = ArrayList<Int>()
         // 先算 upp
         var upp = 1
-        for (u in ups) upp *= m.conv(u).stride
+        for (u in ups) upp *= u.ints("strides").firstOrNull() ?: 1   // 只读属性，不为算 upp 把权重再解一遍
         o.i32(cin); o.i32(c0); o.i32(ups.size); o.i32(nk); o.i32(if (rb1) 1 else 2); o.i32(upp)
         need(cp.k == cp.dims[2].toInt() && cp.dil == 1 && cp.stride == 1 && 2 * cp.pad == cp.k - 1) { "conv_pre 几何不符" }
         o.i32(cp.k); o.i32(cp.pad); o.f16(cp.w); o.f32(cp.b ?: FloatArray(c0))
@@ -398,9 +428,10 @@ object VocoderSplit {
         val keep = ancestors(m, listOfNotNull(z, harName, cond))
         val kept = keep.count { it }
         val sr = 48000 * dn / up
+        val blob = o.bytes()
         val summary = "dec ${ups.size} 级 rates=$rates upp=$upp ${if (rb1) "ResBlock1" else "ResBlock2"}×$nk（$nconvTotal 卷积）cin=$cin c0=$c0 " +
-            "sr=${sr / 1000}k${if (up != dn) "→48k" else ""} cond=${if (cond != null) "外置" else "已并入"} 前半图 $kept/${m.nodes.size} 节点 blob=${o.o.size() shr 10}KB"
-        return Plan(z, harName, cond, o.o.toByteArray(), summary, m, keep)
+            "sr=${sr / 1000}k${if (up != dn) "→48k" else ""} cond=${if (cond != null) "外置" else "已并入"} 前半图 $kept/${m.nodes.size} 节点 blob=${o.size shr 10}KB"
+        return Plan(z, harName, cond, blob, summary, m, keep)
     }
 
     private fun ancestors(m: Model, outputs: List<String>): BooleanArray {

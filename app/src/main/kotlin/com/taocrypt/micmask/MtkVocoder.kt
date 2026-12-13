@@ -399,9 +399,10 @@ object MtkVocoder {
             rejectSnr.set(prevSnr); return null
         }
         val soc = soc()
-        val sp = QnnVocoder.parse(split.blob)
         val hasCond = split.cond != null
         var writeMs = 0L
+        // 运行只要结构；权重只在写 tflite 时读（热切换省 Java 堆）
+        var sp = QnnVocoder.parse(split.blob, weights = !tfl.isFile || tfl.length() == 0L)
         if (!tfl.isFile || tfl.length() == 0L) {
             val t0 = System.nanoTime()
             try {
@@ -415,6 +416,7 @@ object MtkVocoder {
                 return null
             }
             cache.deleteRecursively()
+            sp = QnnVocoder.parse(split.blob, weights = false)   // 写完就丢掉权重，Dec 只留结构
         }
         cacheGuard(cache, "天玑 NPU 声码器")
         cache.mkdirs()
