@@ -73,7 +73,6 @@ class MeanVc2Stream private constructor(private val env: OrtEnvironment, private
     private var att = FloatArray(6 * 4 * REQUIRED_CACHE * 128); private var attShape = longArrayOf(6, 4, REQUIRED_CACHE.toLong(), 128)
     private var cnn = FloatArray(6 * 256 * 8); private var cnnShape = longArrayOf(6, 1, 256, 8)
     private var kv = Array(2 * LAYERS) { FloatArray(0) }
-    private var kvLen = 0
     private var vcOffset = 0
     private var noiseCache: FloatArray? = null   // 4 × 80
     private var vocoderCache: FloatArray? = null // 80 × 2（[c][t]）
@@ -108,7 +107,7 @@ class MeanVc2Stream private constructor(private val env: OrtEnvironment, private
         asrOffset = ASR_OFFSET_INIT
         att = FloatArray(6 * 4 * REQUIRED_CACHE * 128); attShape = longArrayOf(6, 4, REQUIRED_CACHE.toLong(), 128)
         cnn = FloatArray(6 * 256 * 8); cnnShape = longArrayOf(6, 1, 256, 8)
-        kv = Array(2 * LAYERS) { FloatArray(0) }; kvLen = 0
+        kv = Array(2 * LAYERS) { FloatArray(0) }
         vcOffset = 0; noiseCache = null; vocoderCache = null; lastWav = null; bnBuffer = null
         timing.fill(0.0)
     }
@@ -173,9 +172,9 @@ class MeanVc2Stream private constructor(private val env: OrtEnvironment, private
         var x = FloatArray(frames * 80) { rng.nextGaussian().toFloat() }
         noiseCache?.let { System.arraycopy(it, 0, x, 0, it.size) }
         noiseCache = x.copyOfRange((frames - BLOCK_SIZE) * 80, frames * 80)
-        if (vcOffset >= 4000) { vcOffset = 0; kv = Array(2 * LAYERS) { FloatArray(0) }; kvLen = 0 }
+        if (vcOffset >= 4000) { vcOffset = 0; kv = Array(2 * LAYERS) { FloatArray(0) } }
         val e = spk!!; val km = kMem!!; val vm = vMem!!
-        var newKv: Array<FloatArray>? = null; var newLen = 0
+        var newKv: Array<FloatArray>? = null
         for (i in 0 until n) {
             val tVal = 1f - i * dt
             val rVal = maxOf(0f, tVal - dt)
@@ -183,14 +182,19 @@ class MeanVc2Stream private constructor(private val env: OrtEnvironment, private
                 "k_mem" to ft(km, 1, 32, 256), "v_mem" to ft(vm, 1, 32, 256), "offset" to lt(vcOffset.toLong()),
                 "x" to ft(x, 1, frames.toLong(), 80), "t" to ft(floatArrayOf(tVal), 1), "r" to ft(floatArrayOf(rVal), 1))
             for (j in 0 until LAYERS) {
-                feed["k_cache$j"] = ft(kv[2 * j], 1, 2, kvLen.toLong(), 64)
-                feed["v_cache$j"] = ft(kv[2 * j + 1], 1, 2, kvLen.toLong(), 64)
+                // 各层 / k、v 的缓存长度可以不同（12-13 SM8650 实测：一层 36 帧、另一层 24 帧），按各自大小算形状
+                feed["k_cache$j"] = ft(kv[2 * j], 1, 2, (kv[2 * j].size / 128).toLong(), 64)
+                feed["v_cache$j"] = ft(kv[2 * j + 1], 1, 2, (kv[2 * j + 1].size / 128).toLong(), 64)
             }
             val last = i == n - 1
             val u = run("dit", 2, feed) { r ->
                 if (last) {
-                    newKv = Array(2 * LAYERS) { k -> r.f(if (k % 2 == 0) "new_k_cache${k / 2}" else "new_v_cache${k / 2}") }
-                    newLen = r.shape("new_k_cache0")[2].toInt()
+                    newKv = Array(2 * LAYERS) { k ->
+                        val name = if (k % 2 == 0) "new_k_cache${k / 2}" else "new_v_cache${k / 2}"
+                        val sh = r.shape(name)
+                        check(sh.size == 4 && sh[0] == 1L && sh[1] == 2L && sh[3] == 64L) { "$name 形状 ${sh.contentToString()} 不是 [1,2,T,64]" }
+                        r.f(name)
+                    }
                 }
                 r.f("u")
             }
@@ -198,7 +202,7 @@ class MeanVc2Stream private constructor(private val env: OrtEnvironment, private
             for (k in x.indices) nx[k] = x[k] - dt * u[k]
             x = nx
         }
-        kv = newKv!!; kvLen = newLen
+        kv = newKv!!
         vcOffset += CHUNK_SIZE
         // mel [1, 80, 12]：mel[c][t] = x[t][c]
         val mel = FloatArray(80 * CHUNK_SIZE)
