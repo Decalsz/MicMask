@@ -134,6 +134,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
     companion object {
         /** mtknpu8 静音保温：静音开始后这么久内照常推理（输出静音），超过才真正跳过推理省电 */
         const val KEEP_WARM_MS = 10_000
+        /** alpha.8：NPU HuBERT / 音高连续推理出错这么多次才本次改用 CPU（偶发一次只这一块走 CPU） */
+        const val NPU_FAIL_MAX = 3
         private val v1Checks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         /** 热切换时等新音色 NPU 声码器准备好的上限（rt-overload）：已有 QNN 缓存时约 1 s，首次编译 5–9 s，日志见过 36 s；
          *  界面等热切换出声的超时是 60 s，留出加载合成器与试跑的时间，取 20 s。超时就先 ORT 出声，准备好再换上（原逻辑） */
@@ -1264,12 +1266,16 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val start = System.nanoTime()
                 repeat(2) { infer() }
                 val ms = (System.nanoTime() - start) / 2_000_000.0
-                if (currentSynMs <= 0 || ms > nextBlockMs * 0.6 || ms * currentBlockMs >= currentSynMs * nextBlockMs.toDouble()) {
+                // alpha.8：特征跟不上（如 NPU HuBERT 回落 CPU、限频）时换长块能少跑特征，只要候选合成有余量就换，
+                // 不再只比合成耗时（12-13 小米 MT6991：特征 300–1100ms/300ms 块时因合成 109 vs 228ms 保留了 NPU，积压到秒级）
+                val featOver = lastFeatMs >= currentBlockMs * 0.8
+                if (currentSynMs <= 0 || ms > nextBlockMs * 0.6 || (!featOver && ms * currentBlockMs >= currentSynMs * nextBlockMs.toDouble())) {
                     L.w("live 保留 NPU 声码器：当前 ${currentSynMs}ms/${currentBlockMs}ms，候选（${split?.kind ?: "ORT 整图"}）${"%.0f".format(ms)}ms/${nextBlockMs}ms")
                     largerMiss = "块长 ${nextBlockMs}ms 的候选（${split?.kind ?: "ORT 整图"}）不比当前 NPU 划算"
                     return null
                 }
-                L.i("live 换档候选：块长 ${nextBlockMs}ms ${split?.kind ?: "ORT 整图"} 合成 ${"%.0f".format(ms)}ms（负载 ${"%.0f".format(ms * 100 / nextBlockMs)}%），当前 ${currentSynMs}ms/${currentBlockMs}ms")
+                L.i("live 换档候选：块长 ${nextBlockMs}ms ${split?.kind ?: "ORT 整图"} 合成 ${"%.0f".format(ms)}ms（负载 ${"%.0f".format(ms * 100 / nextBlockMs)}%），当前 ${currentSynMs}ms/${currentBlockMs}ms" +
+                    if (featOver) "；特征 ${lastFeatMs}ms 跟不上，换长块" else "")
             }
             return TierGraph(newSynth, prepared, bestName, bestLen, snapshotHintPools(newSynth, prepared)).also {
                 best = null; prepared = null
@@ -1651,7 +1657,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val ortHints = snapshotHintPools(ns, earlyVoc, newHub ?: hubert)
             featExec.execute {
                 if (newHub != null) { oldHub = hubert; hubert = newHub; hubertNpu = newHubNpu; benchFeatMs = 0 }
-                if (newMtkHub != null) { val om = mtkHub; mtkHub = newMtkHub; runCatching { om?.close() } }
+                if (newMtkHub != null) { val om = mtkHub; mtkHub = newMtkHub; hubNpuFails.set(0); runCatching { om?.close() } }
                 if (ne != emb && hubWant) hubNpuNote = if (newHubNpu || newMtkHub != null) "HuBERT NPU（${if (ne == 256) "v1" else "v2"}）" else "HuBERT NPU：新维度先用 CPU"
                 emb = ne; index = ix
                 synExec.execute {
@@ -2325,6 +2331,13 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     /** 天玑 NPU HuBERT（alpha.7 测试中）；CPU 会话 hubert 仍保留（出错时直接改用，也给 v1/v2 切换用） */
     @Volatile private var mtkHub: MtkHubert.Hub? = null
+    /** alpha.8：NPU HuBERT / 音高连续推理出错次数（成功清零；到 [NPU_FAIL_MAX] 才整场回落 CPU） */
+    private val hubNpuFails = java.util.concurrent.atomic.AtomicInteger()
+    private val rmNpuFails = java.util.concurrent.atomic.AtomicInteger()
+    /** NPU 出错时的现场：块长、最近特征/合成耗时、大核频率（前台 App 见同时段「后台诊断」行；查是否被别的 App 抢 NPU / 限频） */
+    private fun npuFailCtx(): String = runCatching {
+        "块长 ${BLOCK * 10}ms 最近特征 ${lastFeatMs}ms 合成 ${lastSynMs}ms · 大核MHz ${CpuFreq.bigLine()}"
+    }.getOrElse { "现场读取失败：${it.javaClass.simpleName}" }
 
     /** 校验用：测速人声里取 3 段 1.02 s，降到 16 kHz（与 v1 头校验同法）；读不到就用弱噪声 */
     private fun mtkHubSamples(): List<FloatArray> {
@@ -2359,7 +2372,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         L.i("live 天玑 NPU HuBERT 就绪：${ms}ms（CPU ${hubMs}ms），用时 ${(System.nanoTime() - t) / 1_000_000}ms；${h.desc}")
         // 用户明确选了 NPU：不明显变慢就用（实时变声里 CPU HuBERT 和合成抢核，实测比单独测速慢 1.5–2.5 倍）
         if (hubMs > 0 && ms >= hubMs * 2) { L.w("live 天玑 NPU HuBERT 比 CPU 慢一倍以上，不用"); h.close(); hubNpuNote = "HuBERT NPU：比 CPU 慢，未用"; return featMs }
-        mtkHub = h; hubNpuNote = "HuBERT 天玑 NPU ${ms}ms"
+        mtkHub = h; hubNpuFails.set(0); hubNpuNote = "HuBERT 天玑 NPU ${ms}ms"
         val nf = if (hubMs > 0) featMs - hubMs + ms else featMs
         benchFeatMs = nf; hubMs = ms
         return nf
@@ -2400,7 +2413,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 if (dir == null || !QnnVocoder.init(dir)) { noteRm("音高 NPU：还没有 NPU 组件"); return featMs }
                 QnnRmvpe.open(env, dir, f, t, mels.map { it.first }, frames, refF, mkTail, closeTail)
             }) ?: run { noteRm("音高 NPU：本机不可用"); return featMs }
-        mtkRm = rm
+        mtkRm = rm; rmNpuFails.set(0)
         var ms = 0L
         try {
             val x = samples[0]; runF0(x)
@@ -2421,12 +2434,20 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     private fun runHubert(x: FloatArray, ix: micmask.core.FaissIvfIndex? = null, rate: Float = 0f,
                           s: OrtSession = hubert!!, dimension: Int = emb, keepRaw: Boolean = false): HubertOut {
-        // alpha.7：天玑 NPU HuBERT（只在「HuBERT 用 NPU」打开且编译、校验都过时有）；出错就关掉，本次及以后改用 CPU 会话
+        // alpha.7：天玑 NPU HuBERT（只在「HuBERT 用 NPU」打开且编译、校验都过时有）
+        // alpha.8：单次出错只这一块走 CPU，下一块照常试 NPU；连续 NPU_FAIL_MAX 次出错才关掉、本次改用 CPU
+        //（12-13 小米 MT6991：切到 QQ 限频时偶发一次 invoke 失败，整场回落 CPU 后跟不上，1748 ms/丢块 35）
         val mh = mtkHub
         val npuFlat = if (mh != null && s === hubert && mh.dim == dimension && x.size == mh.n) runCatching { mh.run(x) }
+            .onSuccess { hubNpuFails.set(0) }
             .onFailure { e ->
-                L.e("live 天玑 NPU HuBERT 推理出错，改用 CPU", e)
-                mtkHub = null; runCatching { mh.close() }; hubNpuNote = "HuBERT NPU：运行出错，已改用 CPU"
+                val n = hubNpuFails.incrementAndGet()
+                if (n >= NPU_FAIL_MAX) {
+                    L.e("live 天玑 NPU HuBERT 连续 $n 次推理出错，改用 CPU（本次运行）", e)
+                    if (mtkHub === mh) mtkHub = null
+                    runCatching { mh.close() }; hubNpuNote = "HuBERT NPU：连续出错，已改用 CPU"
+                } else if (n == 1) L.e("live 天玑 NPU HuBERT 推理出错（第 $n 次），这块用 CPU，下块重试 NPU；${npuFailCtx()}", e)
+                else L.w("live 天玑 NPU HuBERT 推理出错（连续第 $n 次，${e.javaClass.simpleName}: ${e.message}），这块用 CPU")
             }.getOrNull() else null
         val flat: FloatArray; val d: Int
         if (npuFlat != null) { flat = npuFlat; d = dimension }
@@ -2543,9 +2564,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val rm = mtkRm
         if (rm != null) {
             if (rm.t == total) {
-                val r = runCatching { rm.run(flat) }.onFailure { e ->
-                    L.e("live 天玑 NPU 音高推理出错，改用 CPU", e)
-                    mtkRm = null; runCatching { rm.close() }; noteRm("音高 NPU：运行出错，已改用 CPU")
+                // alpha.8：同 HuBERT，连续 NPU_FAIL_MAX 次出错才关掉
+                val r = runCatching { rm.run(flat) }.onSuccess { rmNpuFails.set(0) }.onFailure { e ->
+                    val n = rmNpuFails.incrementAndGet()
+                    if (n >= NPU_FAIL_MAX) {
+                        L.e("live NPU 音高连续 $n 次推理出错，改用 CPU（本次运行）", e)
+                        if (mtkRm === rm) mtkRm = null
+                        runCatching { rm.close() }; noteRm("音高 NPU：连续出错，已改用 CPU")
+                    } else if (n == 1) L.e("live NPU 音高推理出错（第 $n 次），这块用 CPU，下块重试 NPU；${npuFailCtx()}", e)
+                    else L.w("live NPU 音高推理出错（连续第 $n 次，${e.javaClass.simpleName}: ${e.message}），这块用 CPU")
                 }.getOrNull()
                 if (r != null) return Rmvpe.decode(r, frames, 360)
             } else if (mtkRmWarnT != total) { mtkRmWarnT = total; L.w("live 天玑 NPU 音高：本次 ${total} 帧与图（${rm.t} 帧）不同，这段用 CPU") }

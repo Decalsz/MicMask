@@ -215,7 +215,7 @@
 - 「天玑 NPU HuBERT：天玑 NPU（LiteRT …）fp16 · SoC · v1|v2 · 首次编译 Xms / 从缓存加载 Xms · 缓存 N MB · 单次 Yms」：Y 是 16320 采样（1.02 s）一次推理的稳态耗时。
 - 「天玑 NPU HuBERT 校验：与 CPU 版平均余弦 c（3 组 a/b/c，阈值 0.95）→ 通过 / 不通过」：输入是测速人声 3 段；参考是 CPU 动态量化版（它和 fp32 原模型本身只有 0.98–0.99）。
 - 「live 天玑 NPU HuBERT 就绪：Yms（CPU Zms），用时 Nms；…」：之后块日志里的 hubert= 就是 NPU 耗时，档位说明带「HuBERT 天玑 NPU Yms」。比 CPU 慢一倍以上会记「不用」。
-- 「live 天玑 NPU HuBERT 推理出错，改用 CPU」：变声中 NPU 出错，当场改用 CPU 会话，本次不再试。
+- 「live 天玑 NPU HuBERT 推理出错（第 1 次），这块用 CPU，下块重试 NPU；块长… 最近特征… 合成… 大核MHz…」（alpha.8 起）：变声中 NPU 偶发出错，只这一块走 CPU，带出错时的块长、耗时、大核频率（对照同时段「后台诊断」行的前台 App / 温度，看是否切到别的 App 被抢 NPU 或限频）；「连续第 n 次」为 W；「连续 3 次推理出错，改用 CPU（本次运行）」才整场改用 CPU。alpha.7 及以前是出错一次就整场改 CPU，旧日志写「live 天玑 NPU HuBERT 推理出错，改用 CPU」。
 - 「天玑 NPU HuBERT：建模型失败 / 试跑失败 / 写图失败（…）」：会写 .json 结论，之后不再试（删除 hubert_dyn8.mtkhub2_*.json 可重试）。
 
 ## 天玑 NPU 音高（RMVPE，2.1.4-alpha.7 第四版起，测试中）
@@ -225,7 +225,7 @@
 - 「天玑 NPU 音高校验：与 CPU 版 salience 平均余弦 c（3 组，阈值 0.97）→ 通过 / 不通过」：参考是 CPU 的 rmvpe_q8 全模型（沙箱 fp32 对它 0.995–0.9998）。
 - 「live 天玑 NPU 音高（RMVPE）就绪：Yms（含 mel；CPU Zms）…」：之后块日志里的 rmvpe= 就是这条路的耗时，档位说明带「音高天玑 NPU Yms」；比 CPU 慢一倍以上记「不用」。
 - 「live 天玑 NPU 音高：本次 X 帧与图（T 帧）不同，这段用 CPU」：窗口长度变了（换档），当次走 CPU。
-- 「live 天玑 NPU 音高推理出错，改用 CPU」；「天玑 NPU 音高：建模型失败 / 试跑失败 / 写图失败 / 尾段（GRU）建会话失败」：写 .json 结论不再试（删除 rmvpe_q8.mtkrmv*.json 可重试）。
+- 「live NPU 音高推理出错（第 1 次 / 连续第 n 次），这块用 CPU」「live NPU 音高连续 3 次推理出错，改用 CPU（本次运行）」（alpha.8 起，规则同 HuBERT；旧版写「live 天玑 NPU 音高推理出错，改用 CPU」）；「天玑 NPU 音高：建模型失败 / 试跑失败 / 写图失败 / 尾段（GRU）建会话失败」：写 .json 结论不再试（删除 rmvpe_q8.mtkrmv*.json 可重试）。
 
 ## NPU 特征模型准备中断 / 骁龙 NPU 音高（2.1.4-alpha.7 第五版起，测试中）
 
