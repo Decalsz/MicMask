@@ -8,13 +8,21 @@ import java.io.File
  *
  * 输入：内置 CC0 男声（assets/meanvc2/src_male16.pcm，16 kHz），目标：内置女声声纹（emb_female.txt）。
  *  1. 线程扫描：1–4 线程各不限速跑完 10 s，统计每块（160 ms 输入）处理耗时 p50 / p95 / max。
- *  2. 实时：用最快的线程数按 160 ms 节拍循环喂 [seconds] 秒，模拟播放端（攒够 [PREBUF_MS] 开播，空了算断流并顺延），
- *     统计首出延迟、端到端延迟（输入样本到播放样本）、每块耗时、超时块（>160 ms）、断流、负载。
+ *  2. 实时：用最快的线程数按 20 ms 节拍循环喂 [seconds] 秒，模拟播放端（首出后 [PLAY_LEAD_MS] 开播，空了算断流并顺延），
+ *     统计首出延迟、端到端延迟（输入样本到播放样本）、每个 DiT 步耗时、超预算步（>120 ms）、断流、负载。
  *  结果写日志（「MeanVC2 测速」开头），实时段转换结果存 16 kHz WAV 供试听（[outFile]）。
  */
 object MeanVc2Bench {
-    /** 播放端预缓冲：上游建议一块 + 60–100 ms */
-    const val PREBUF_MS = 240
+    /**
+     * 播放端：第一段输出到手后再等 [PLAY_LEAD_MS] 开播（一个 DiT 步 120 ms + 60 ms 余量）。
+     * 12-13 前是「攒够 240 ms 才开播」+ 按 160 ms 喂，8 Gen3 实测端到端 667 ms；模拟：ASR 每 160 ms 一窗、需 205 ms 音频，
+     * 按 160 ms 喂会在块边界多等约 115 ms，按 20 ms 喂只多等 ≤20 ms；输出最大亏空正好一步（120 ms）
+     */
+    const val PLAY_LEAD_MS = 180
+    /** 实时段喂入粒度：20 ms（与真机读麦克风的节拍同量级） */
+    const val FEED = 320
+    /** 每个 DiT 步（产出 120 ms）的处理预算 */
+    const val STEP_BUDGET_MS = 120
 
     fun outFile(ctx: Context) = File(ctx.cacheDir, "meanvc2-bench.wav")
 
@@ -36,7 +44,7 @@ object MeanVc2Bench {
         val dir = MeanVc2Store.dir(ctx)
         val src = source(ctx); val emb = embedding(ctx)
         val cpu = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} soc=${if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else "?"} cores=${Runtime.getRuntime().availableProcessors()}"
-        L.i("MeanVC2 测速：开始 $cpu 实时 ${seconds}s 预缓冲 ${PREBUF_MS}ms，模型 int8 120ms，ODE 3 步")
+        L.i("MeanVC2 测速：开始 $cpu 实时 ${seconds}s 每 ${FEED * 1000 / MeanVc2Stream.SR}ms 喂一次，首出后 ${PLAY_LEAD_MS}ms 开播，模型 int8 120ms，ODE 3 步")
         val C = MeanVc2Stream.CHUNK
         // 1. 线程扫描
         val sweeps = ArrayList<Sweep>()
@@ -71,7 +79,8 @@ object MeanVc2Bench {
         var over = 0; var underruns = 0; var gapMs = 0.0; var firstOutMs = -1.0
         var busyNs = 0L
         var e2e = 0.0; var loadPct = 0.0
-        val total = seconds * 1000 / 160
+        val feedMs = FEED * 1000L / MeanVc2Stream.SR
+        val total = (seconds * 1000L / feedMs).toInt()
         MeanVc2Stream.load(dir, best.threads).use { s ->
             s.setTarget(emb)
             val start = System.nanoTime()
@@ -81,17 +90,18 @@ object MeanVc2Bench {
             var pos = 0
             for (k in 0 until total) {
                 if (cancel()) break
-                // 第 k 块在 (k+1)*160 ms 时到齐
-                val due = start + (k + 1) * 160_000_000L
+                // 第 k 份（20 ms）在 (k+1)*20 ms 时到齐
+                val due = start + (k + 1) * feedMs * 1_000_000L
                 val wait = due - System.nanoTime()
                 if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
-                if (pos + C > src.size) pos = 0
+                if (pos + FEED > src.size) pos = 0
                 val t0 = System.nanoTime()
-                val o = s.process(src.copyOfRange(pos, pos + C)); pos += C
+                val o = s.process(src.copyOfRange(pos, pos + FEED)); pos += FEED
                 val t1 = System.nanoTime()
                 busyNs += t1 - t0
                 val ms = (t1 - t0) / 1e6
-                if (k >= 3) { per += ms; if (ms > 160) over++ }
+                // 只统计产出了 DiT 步的那几次调用（其余只做 fbank / ASR，几毫秒）；一次可能产出 1–2 步
+                if (o.isNotEmpty() && firstOutMs >= 0) { val st = maxOf(1, (o.size + 160) / 1920); per += ms; if (ms > STEP_BUDGET_MS * st) over++ }
                 val now = (t1 - start) / 1e6
                 if (o.isNotEmpty()) {
                     if (firstOutMs < 0) firstOutMs = now
@@ -101,12 +111,12 @@ object MeanVc2Bench {
                         if (now > playedUntil) { underruns++; val g = now - playedUntil; gapMs += g; shift += g }
                     }
                     produced += o.size
-                    if (playStart < 0 && produced * 1000 / MeanVc2Stream.SR >= PREBUF_MS) playStart = now
+                    if (playStart < 0) playStart = now + PLAY_LEAD_MS
                     if (out.size() < 60 * MeanVc2Stream.SR * 2) for (v in o) {
                         val x = (v.coerceIn(-1f, 1f) * 32767).toInt(); out.write(x and 0xff); out.write((x shr 8) and 0xff)
                     }
                 }
-                if (k % 30 == 29) onStep(tr("实时 {0}/{1} 秒 · 每块 p50 {2} ms · 断流 {3}", (k + 1) * 160 / 1000, seconds, f0(pct(per, .5)), underruns))
+                if (k % 250 == 249) onStep(tr("实时 {0}/{1} 秒 · 每块 p50 {2} ms · 断流 {3}", ((k + 1) * feedMs / 1000).toInt(), seconds, f0(pct(per, .5)), underruns))
             }
             val wall = (System.nanoTime() - start) / 1e6
             // 端到端：输入第 0 个样本在 0 ms 进入，输出第 0 个样本在 playStart 播放（+ 断流顺延 = 最后的延迟）
@@ -114,7 +124,7 @@ object MeanVc2Bench {
             val load = busyNs / 1e6 / wall * 100
             e2e = e2eEnd; loadPct = load
             val line = "MeanVC2 测速：实时 ${f0(wall / 1000)}s ${best.threads} 线程 · 每块 p50=${f0(pct(per, .5))} p95=${f0(pct(per, .95))} max=${f0(per.maxOrNull() ?: 0.0)}ms · " +
-                "超 160ms ${over} 块/${per.size} · 首出 ${f0(firstOutMs)}ms · 端到端 ${f0(e2eStart)}→${f0(e2eEnd)}ms · 断流 $underruns 次 共 ${f0(gapMs)}ms · 负载 ${f0(load)}%"
+                "超预算(${STEP_BUDGET_MS}ms/步) ${over} 块/${per.size} · 首出 ${f0(firstOutMs)}ms · 端到端 ${f0(e2eStart)}→${f0(e2eEnd)}ms · 断流 $underruns 次 共 ${f0(gapMs)}ms · 负载 ${f0(load)}%"
             L.i(line)
             writeWav(outFile(ctx), out.toByteArray())
         }
