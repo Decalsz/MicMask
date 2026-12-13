@@ -1976,7 +1976,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 mvxStage.value = tr("正在读取并解码…")
-                val d = AudioIo.decodeTo16k(ctx, uri)
+                // 声纹最多用 20 s 有效语音，长音频只解前 60 s，避免整首歌解进内存
+                val d = AudioIo.decodeTo16k(ctx, uri, maxSec = 60)
                 L.i("提取声纹：解码 ${d.sourceName} 原采样率 ${d.originRate} → 16k ${d.samples.size * 1000L / MeanVc2Speaker.SR}ms")
                 if (mvxCancel) throw java.util.concurrent.CancellationException()
                 mvxProcess(d.samples, d.sourceName)
