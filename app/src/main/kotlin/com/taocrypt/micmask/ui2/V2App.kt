@@ -2937,6 +2937,9 @@ private fun MeanVc2BenchUi(vm: MainViewModel) {
         player.value?.release()
         player.value = runCatching { android.media.MediaPlayer().apply { setDataSource(vm.mvcOutput().path); prepare(); start() } }.getOrNull()
     }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+    if (ready && !busy && !vm.mvcHasTestVoice()) Text(tr("添加测试声纹音色（实时变声用 MeanVC2）"), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable {
+        vm.mvcAddTestVoice()
+    }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
     if (ready && !busy) Text(tr("删除 MeanVC2 模型（{0} MB）", vm.mvcSizeMb()), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable {
         vm.mvcDelete(); ready = false
     }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)

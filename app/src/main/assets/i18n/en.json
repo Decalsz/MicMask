@@ -2069,5 +2069,8 @@
   "删除 MeanVC2 模型（{0} MB）": "Delete MeanVC2 models ({0} MB)",
   "下载 MeanVC2 模型": "Download MeanVC2 models",
   "测速需要从已添加的模型仓库下载约 74 MB 的 MeanVC2 模型（Apache-2.0，来自 ASLP-lab/MeanVC2，ONNX 由 kiarina/MeanVC2-ONNX 导出），下载后校验完整性，只存在本机，可随时删除。": "The benchmark downloads about 74 MB of MeanVC2 models (Apache-2.0, from ASLP-lab/MeanVC2, ONNX export by kiarina/MeanVC2-ONNX) from your added model repository. Files are verified after download, stay on this phone only, and can be deleted at any time.",
-  "下载并测 1 分钟": "Download and test 1 min"
+  "下载并测 1 分钟": "Download and test 1 min",
+  "MeanVC2 测试女声": "MeanVC2 test female",
+  "已添加音色「{0}」，在变声页选它即可用 MeanVC2 实时变声": "Added voice \"{0}\". Pick it on the voice page to use MeanVC2 for live voice changing",
+  "添加测试声纹音色（实时变声用 MeanVC2）": "Add test voiceprint voice (live MeanVC2)"
 }

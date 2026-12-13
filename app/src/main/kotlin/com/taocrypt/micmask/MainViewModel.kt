@@ -1842,6 +1842,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun mvcOutput() = MeanVc2Bench.outFile(ctx)
     fun mvcDelete() { if (!mvcBusy()) { MeanVc2Store.delete(ctx); MeanVc2Bench.outFile(ctx).delete(); mvcResult.value = null; L.i("MeanVC2 模型已删除") } }
     fun mvcCancel() { mvcStop = true }
+    /** P1 测试用：内置女声声纹（测速同一份）存成声纹音色，供实时变声试用 MeanVC2 引擎；提取声纹（P2）做好前的过渡 */
+    val MVC_TEST_VOICE = "mv2_test_female"
+    fun mvcHasTestVoice() = ModelStore.isMv2(ctx, MVC_TEST_VOICE)
+    fun mvcAddTestVoice() {
+        val txt = ctx.assets.open("meanvc2/emb_female.txt").bufferedReader().use { it.readText() }.trim()
+        val v = txt.split(Regex("\\s+")).map { it.toFloat() }
+        val d = ModelStore.internalDir(ctx).apply { mkdirs() }
+        File(d, ModelStore.mv2Emb(MVC_TEST_VOICE)).writeText(v.joinToString("\n") { "%.8f".format(java.util.Locale.ROOT, it) } + "\n")
+        ModelStore.setVoiceAlias(ctx, MVC_TEST_VOICE, tr("MeanVC2 测试女声"))
+        L.i("MeanVC2：已添加测试声纹音色 $MVC_TEST_VOICE")
+        refreshVoices()
+        mvcResult.value = tr("已添加音色「{0}」，在变声页选它即可用 MeanVC2 实时变声", tr("MeanVC2 测试女声"))
+    }
     /** 下载（没有时）+ 测速；[seconds] 实时段时长。变声中不跑（抢 CPU 会让两边结果都失真） */
     fun mvcBench(seconds: Int) {
         if (mvcBusy()) return

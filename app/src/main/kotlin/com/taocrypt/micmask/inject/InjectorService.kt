@@ -436,6 +436,8 @@ class InjectorService : Binder {
                     // 换音色时合成器整套换掉：上一个音色多出来的档位不能留着参与测速
                     val oldSynth = models.filterKeys { it.contains("_stream") }.mapValues { it.value.absolutePath }
                     models.keys.filter { it.contains("_stream") }.forEach { models.remove(it) }
+                    // MeanVC2 声纹音色（feat/meanvc2）：声纹文件只在这次送来时有效，换回 RVC 音色就不在了 → 引擎走 RVC
+                    val hadMv2 = models.remove(com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB) != null
                     repeat(n) {
                         val name = data.readString() ?: ""
                         val pfd = data.readFileDescriptor()
@@ -459,7 +461,7 @@ class InjectorService : Binder {
                                     if (!tmpF.renameTo(dst)) throw java.io.IOException("rename $name")
                                     slog('I', "拷贝模型 $name ${size shr 20}MB 用时 ${System.currentTimeMillis() - t0}ms")
                                     // 基础模型（HuBERT/RMVPE）内容变了才整个重建引擎
-                                    if (!name.contains("_stream") && synchronized(loadedNames) { name in loadedNames }) rebuildEngine = true
+                                    if (!name.contains("_stream") && name != com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB && synchronized(loadedNames) { name in loadedNames }) rebuildEngine = true
                                 }
                                 if (dir.name.startsWith("s_")) dir.setLastModified(System.currentTimeMillis())
                                 models[name] = dst
@@ -469,7 +471,9 @@ class InjectorService : Binder {
                     }
                     // 合成器换了（文件不同，哪怕名字一样，或 流式↔兼容）：标记，下次启动推理时先丢掉旧合成器会话
                     val newSynth = models.filterKeys { it.contains("_stream") }.mapValues { it.value.absolutePath }
-                    if (newSynth != oldSynth && engine != null) synthDirty = true
+                    val hasMv2 = models.containsKey(com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB)
+                    if ((newSynth != oldSynth || hadMv2 || hasMv2) && engine != null) synthDirty = true
+                    if (hadMv2 != hasMv2) slog('I', "音色引擎 → ${if (hasMv2) "MeanVC2 声纹" else "RVC"}")
                     if (newSynth != oldSynth) clearSessionTier("换了音色")
                     pruneSynthDirs()
                     slog('I', "收到模型 ${got.joinToString()}")

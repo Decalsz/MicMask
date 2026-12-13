@@ -40,12 +40,20 @@ class MeanVc2Stream private constructor(private val env: OrtEnvironment, private
         val FILES = linkedMapOf("fbank" to "fbank.onnx", "asr" to "asr.int8.onnx", "gtm" to "gtm.onnx",
             "dit" to "dit.int8.onnx", "vocos" to "vocos.int8.onnx")
 
-        fun load(dir: File, threads: Int, steps: Int = 3): MeanVc2Stream {
+        /** 交给 shell 进程时用的扁平文件名（shell 模型目录不建子目录）：图名 → mv2_<文件名> */
+        val SHELL = FILES.mapValues { "mv2_" + it.value }
+        /** 声纹音色文件交给 shell 时的统一名字（256 个浮点数，文本） */
+        const val SHELL_EMB = "mv2_voice.emb"
+
+        fun load(dir: File, threads: Int, steps: Int = 3): MeanVc2Stream = load({ g -> File(dir, FILES.getValue(g)) }, threads, steps)
+
+        /** [file] 图名（fbank/asr/gtm/dit/vocos）→ 文件 */
+        fun load(file: (String) -> File?, threads: Int, steps: Int = 3): MeanVc2Stream {
             val env = OrtEnvironment.getEnvironment()
             val t0 = System.nanoTime()
             val out = LinkedHashMap<String, OrtSession>()
             try {
-                for ((g, f) in FILES) out[g] = OrtLoad.create(env, File(dir, f)) {
+                for (g in FILES.keys) out[g] = OrtLoad.create(env, file(g)?.takeIf { it.isFile } ?: throw IllegalStateException("缺 MeanVC2 模型 ${FILES[g]}")) {
                     OrtSession.SessionOptions().apply {
                         setIntraOpNumThreads(threads); setInterOpNumThreads(1)
                         setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)

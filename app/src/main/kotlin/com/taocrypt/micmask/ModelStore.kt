@@ -44,6 +44,11 @@ object ModelStore {
     /** 实时变声要交给 shell 的模型：特征 + 本机有的合成器（有量化版时不传 d8，ARM 上它最慢） */
     fun liveNames(ctx: Context): List<String> {
         val v = currentVoice(ctx) ?: return listOf(HUBERT, RMVPE)
+        // MeanVC2 声纹音色（feat/meanvc2）：送 MeanVC2 套装 + 声纹文件（shell 侧统一叫 mv2_voice.emb），不送 RVC 合成器
+        if (isMv2(ctx, v)) {
+            // 套装没下载时 locate 找不到 → 不送；shell 加载时报「缺 MeanVC2 模型」显示在状态行
+            return listOf(HUBERT, RMVPE) + MeanVc2Stream.SHELL.values + mv2Emb(v) + voiceprintNames(ctx) + focusNames(ctx) + fcpeNames(ctx)
+        }
         val netg = LIVE_NETG_ALL.map { voiceFile(v, it) }.filter { locate(ctx, it) != null }
             .let { l -> if (l.size > 1) l.filterNot { it.endsWith("_d8.onnx") } else l }
         return listOf(HUBERT, RMVPE) + netg + listOfNotNull(voiceFile(v, LIVE_INDEX).takeIf { locate(ctx, it) != null }) + voiceprintNames(ctx) + focusNames(ctx) + fcpeNames(ctx)
@@ -60,13 +65,18 @@ object ModelStore {
     val VOICE_RE = Regex("^(.+?)_stream(_b50)?_(qdq|fp32|d8|compat)\\.onnx$")
     /** 音色的检索索引（由 RVC .index 转成 ATRIIDX1）：<音色>_stream_index.bin */
     val INDEX_RE = Regex("^(.+?)_stream_index\\.bin$")
+    /** MeanVC2 声纹音色：<音色>_mv2.emb（256 个浮点数，文本，提取声纹时生成） */
+    val MV2_RE = Regex("^(.+?)_mv2\\.emb$")
+    fun mv2Emb(v: String) = "${v}_mv2.emb"
+    fun isMv2(ctx: Context, v: String) = locate(ctx, mv2Emb(v)) != null
     const val LIVE_INDEX = "atri48_stream_index.bin"
     const val DEFAULT_VOICE = "atri48"
     /** 把标准名（atri48_stream_xxx）换成某个音色的文件名 */
     fun voiceFile(voice: String, canonical: String) = voice + canonical.removePrefix(DEFAULT_VOICE)
     /** 发给 shell 时统一用标准名，shell 侧不用管音色 */
     fun canonicalName(file: String): String =
-        (VOICE_RE.matchEntire(file) ?: INDEX_RE.matchEntire(file))?.let { DEFAULT_VOICE + file.removePrefix(it.groupValues[1]) } ?: file
+        if (MV2_RE.matches(file)) MeanVc2Stream.SHELL_EMB
+        else (VOICE_RE.matchEntire(file) ?: INDEX_RE.matchEntire(file))?.let { DEFAULT_VOICE + file.removePrefix(it.groupValues[1]) } ?: file
     fun voiceLabel(v: String) = if (v == DEFAULT_VOICE) tr("默认音色") else v
     /** 该音色只有兼容模式模型（w-okada 导出，没转流式版） */
     fun isCompatOnly(ctx: Context, v: String): Boolean {
@@ -103,7 +113,7 @@ object ModelStore {
     }
     /** 某音色的全部文件（两个目录） */
     fun voiceFiles(ctx: Context, v: String): List<File> = candidateDirs(ctx).flatMap { d ->
-        d.listFiles()?.filter { it.isFile && (VOICE_RE.matchEntire(it.name) ?: INDEX_RE.matchEntire(it.name))?.groupValues?.get(1) == v } ?: emptyList()
+        d.listFiles()?.filter { it.isFile && (VOICE_RE.matchEntire(it.name) ?: INDEX_RE.matchEntire(it.name) ?: MV2_RE.matchEntire(it.name))?.groupValues?.get(1) == v } ?: emptyList()
     }.let { fs -> staleExternal(ctx).let { st -> if (st.isEmpty()) fs else fs.filterNot { it.parentFile == externalDir(ctx) && it.name in st } } }
     fun hasIndex(ctx: Context, v: String) = locate(ctx, voiceFile(v, LIVE_INDEX)) != null
     fun voiceSize(ctx: Context, v: String): Long = voiceFiles(ctx, v).sumOf { it.length() }
@@ -127,7 +137,7 @@ object ModelStore {
         return b
     }
     fun voices(ctx: Context): List<String> = candidateDirs(ctx)
-        .flatMap { d -> d.listFiles()?.filter { it.isFile && it.length() > 1024 }?.mapNotNull { VOICE_RE.matchEntire(it.name)?.groupValues?.get(1) } ?: emptyList() }
+        .flatMap { d -> d.listFiles()?.filter { it.isFile && it.length() > 1024 }?.mapNotNull { (VOICE_RE.matchEntire(it.name) ?: MV2_RE.matchEntire(it.name))?.groupValues?.get(1) } ?: emptyList() }
         .distinct().sortedBy { if (it == DEFAULT_VOICE) "" else it }
     fun currentVoice(ctx: Context): String? {
         val all = voices(ctx)
@@ -155,6 +165,10 @@ object ModelStore {
 
     /** 按文件名在候选目录里定位，找不到返回 null */
     fun locate(ctx: Context, name: String): File? {
+        // MeanVC2 套装存在 MeanVc2Store 自己的目录，交给 shell 时用 mv2_<文件名>
+        MeanVc2Stream.SHELL.entries.firstOrNull { it.value == name }?.let { (g, _) ->
+            return File(MeanVc2Store.dir(ctx), MeanVc2Stream.FILES.getValue(g)).takeIf { it.isFile && it.length() > 1024 }
+        }
         val dirs = candidateDirs(ctx)
         val marker = File(internalDir(ctx), ".pth-ready/voice")
         if (marker.isFile && PthInstall.suffixes.any(name::endsWith)) {
