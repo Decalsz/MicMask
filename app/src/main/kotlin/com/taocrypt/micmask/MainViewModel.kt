@@ -668,7 +668,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty() || _state.value.importing) return
         val known0 = (ModelStore.required + ModelStore.optional + ModelStore.FCPE).toSet()
         // phone15：音色的检索索引（<音色>_stream_index.bin）也认，导出包里带着它（以前只能经 .index 转换得到）
-        val known = object : AbstractSet<String>() { override val size get() = known0.size; override fun iterator() = known0.iterator(); override fun contains(element: String) = element in known0 || ModelStore.VOICE_RE.matches(element) || ModelStore.INDEX_RE.matches(element) }
+        val known = object : AbstractSet<String>() { override val size get() = known0.size; override fun iterator() = known0.iterator(); override fun contains(element: String) = element in known0 || ModelStore.VOICE_RE.matches(element) || ModelStore.INDEX_RE.matches(element) || ModelStore.MV2_RE.matches(element) }
         // 浏览器/网盘重复下载会把文件改名成「hubert_dyn8 (1).onnx」「rmvpe_q8-1.onnx」等，按基础文件名认回来
         val dupSuffix = Regex("""(?:\s*[（(]\d{1,3}[)）]|[-_ ]\d{1,3}|\s+copy)$""", RegexOption.IGNORE_CASE)
         fun canon(name: String): String {
@@ -696,6 +696,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             if (name.endsWith(".onnx", true)) ModelCheck.onnxProblem(tmp)?.let { why ->
                                 L.w("导入：$name 校验失败（$why，${tmp.length()} 字节）")
                                 throw java.io.IOException(tr("{0} 文件不完整或已损坏，请从模型仓库重新下载", name))
+                            }
+                            // MeanVC2 声纹音色（导出包里的 <音色>_mv2.emb）：必须是 256 个数，否则不收
+                            if (ModelStore.MV2_RE.matches(name)) runCatching { MeanVc2Live.readEmb(tmp) }.onFailure { why ->
+                                L.w("导入：$name 不是有效的声纹文件（${why.message}）")
+                                throw java.io.IOException(tr("{0} 不是有效的声纹文件", name))
                             }
                         }
                         ModelStore.dropExternal(ctx, name, "导入")
@@ -1878,6 +1883,155 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             mvcProgress.value = null; mvcResult.value = r
         }
+    }
+    // ---- MeanVC2 P2 提取声纹（feat/meanvc2）：变声页「更多 → 提取声纹」。全在 App 进程跑，不碰注入进程
+    /** 提取得到、还没保存的声纹 */
+    class Mv2Extracted(val emb: FloatArray, val voicedMs: Int, val usedMs: Int, val src: String)
+    /** 进行中的步骤说明（录音中 / 解码中 / 下载中 / 提取中），null = 空闲 */
+    val mvxStage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** 录音中：已录毫秒数（-1 = 没在录）与电平 */
+    val mvxRecMs = kotlinx.coroutines.flow.MutableStateFlow(-1)
+    val mvxRecDb = kotlinx.coroutines.flow.MutableStateFlow(-120f)
+    val mvxResult = kotlinx.coroutines.flow.MutableStateFlow<Mv2Extracted?>(null)
+    /** 给用户看的提示（失败原因 / 太短请重录 / 已保存） */
+    val mvxMsg = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    @Volatile private var mvxJob: kotlinx.coroutines.Job? = null
+    @Volatile private var mvxStopRec = false
+    @Volatile private var mvxCancel = false
+    fun mvxBusy() = mvxJob?.isActive == true
+    fun mvxEncoderReady() = MeanVc2Store.speakerReady(ctx)
+    fun mvxEncoderMb() = MeanVc2Store.speakerSizeMb(ctx)
+    /** 首次使用弹窗：用户已勾选「已取得声音本人同意」并确认过许可说明 */
+    fun mvxConsented() = prefs.getBoolean("mv2_spk_consent", false)
+    private fun mvxLive() = com.taocrypt.micmask.inject.MicInjector.liveOn || _state.value.liveOn
+    private fun mvxRepos() = _state.value.repos.filter { it.on }.map { it.url }
+    /** 首次使用弹窗显示的编码器实际大小（字节，取自仓库 meanvc2/hashes.json）；回调在主线程，取不到给错误说明 */
+    fun mvxSpeakerBytes(done: (Long?, String?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = runCatching { MeanVc2Store.speakerBytes(mvxRepos()) }
+            r.exceptionOrNull()?.let { L.w("提取声纹：取编码器大小失败：${it.message}") }
+            kotlinx.coroutines.withContext(Dispatchers.Main) { done(r.getOrNull(), r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }) }
+        }
+    }
+    /** 首次使用弹窗确认：记下同意，从已启用仓库下载说话人编码器（已下好则直接可用） */
+    fun mvxAcceptAndDownload() {
+        prefs.edit().putBoolean("mv2_spk_consent", true).apply()
+        L.i("提取声纹：用户已确认编码器许可（CC BY-SA 3.0）并勾选已取得声音本人同意")
+        if (mvxEncoderReady() || mvxBusy()) return
+        mvxCancel = false; mvxMsg.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("说话人编码器"))
+            try {
+                mvxStage.value = tr("准备下载…")
+                MeanVc2Store.downloadSpeaker(ctx, mvxRepos()) { p, f ->
+                    if (mvxCancel) throw java.util.concurrent.CancellationException(tr("已取消"))
+                    mvxStage.value = tr("下载说话人编码器 {0}%", (p * 100).toInt()); com.taocrypt.micmask.repo.DownloadService.progress(ctx, p, f)
+                }
+                L.i("提取声纹：说话人编码器已就绪 ${MeanVc2Store.speakerSizeMb(ctx)}MB")
+                mvxMsg.value = tr("说话人编码器已下载，可以录音或选择音频了")
+            } catch (t: Throwable) {
+                if (t is java.util.concurrent.CancellationException) { L.i("提取声纹：编码器下载已取消（已下好的分片保留，下次续传）"); mvxMsg.value = tr("已取消下载，下次会接着下") }
+                else { L.e("提取声纹：编码器下载失败", t); mvxMsg.value = tr("失败：{0}", t.message ?: t.javaClass.simpleName) + dlNetNote(t) }
+            } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx); mvxStage.value = null }
+        }
+    }
+    fun mvxDeleteEncoder() {
+        if (mvxBusy()) { toast(tr("正在提取声纹，完成后再删")); return }
+        val mb = MeanVc2Store.speakerSizeMb(ctx)
+        MeanVc2Store.deleteSpeaker(ctx)
+        L.i("提取声纹：已删除说话人编码器（${mb}MB）")
+        toast(tr("已删除说话人编码器（{0} MB）", mb))
+    }
+    fun mvxCancelJob() { mvxCancel = true; mvxStopRec = true }
+    /** 能不能开始提取；不能时返回原因（给用户看） */
+    private fun mvxBlocked(): String? = when {
+        mvxLive() -> tr("正在实时变声，请先停止变声再提取声纹")
+        mvcBusy() -> tr("MeanVC2 测速进行中，请等它结束")
+        mvxBusy() -> tr("正在处理，请稍候")
+        !mvxEncoderReady() -> tr("还没下载说话人编码器")
+        else -> null
+    }
+    /** 录 5–10 秒机身麦（App 进程 AudioRecord，不经注入）后提取 */
+    fun mvxRecord() {
+        mvxBlocked()?.let { mvxMsg.value = it; return }
+        mvxStopRec = false; mvxCancel = false; mvxMsg.value = null; mvxResult.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                mvxStage.value = tr("录音中…"); mvxRecMs.value = 0
+                L.i("提取声纹：开始录音（${MeanVc2Speaker.REC_MIN_S}–${MeanVc2Speaker.REC_MAX_S} 秒，16 kHz）")
+                val x = MeanVc2Speaker.record({ mvxStopRec }) { ms, db -> mvxRecMs.value = ms; mvxRecDb.value = db }
+                mvxRecMs.value = -1
+                if (mvxCancel) throw java.util.concurrent.CancellationException()
+                L.i("提取声纹：录音结束 ${x.size * 1000 / MeanVc2Speaker.SR}ms")
+                mvxProcess(x, tr("录音"))
+            } catch (t: Throwable) { mvxFail(t) } finally { mvxRecMs.value = -1; mvxStage.value = null }
+        }
+    }
+    /** 用户最少录满 [MeanVc2Speaker.REC_MIN_S] 秒后可以停 */
+    fun mvxStopRecord() { if (mvxRecMs.value >= MeanVc2Speaker.REC_MIN_S * 1000) mvxStopRec = true }
+    /** 选音频文件（SAF）：wav 自己解，m4a / mp3 等走 MediaExtractor + MediaCodec，转 16 kHz 单声道后提取 */
+    fun mvxPickFile(uri: Uri) {
+        mvxBlocked()?.let { mvxMsg.value = it; return }
+        mvxStopRec = false; mvxCancel = false; mvxMsg.value = null; mvxResult.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                mvxStage.value = tr("正在读取并解码…")
+                val d = AudioIo.decodeTo16k(ctx, uri)
+                L.i("提取声纹：解码 ${d.sourceName} 原采样率 ${d.originRate} → 16k ${d.samples.size * 1000L / MeanVc2Speaker.SR}ms")
+                if (mvxCancel) throw java.util.concurrent.CancellationException()
+                mvxProcess(d.samples, d.sourceName)
+            } catch (t: Throwable) { mvxFail(t) } finally { mvxStage.value = null }
+        }
+    }
+    private fun mvxFail(t: Throwable) {
+        if (t is java.util.concurrent.CancellationException) { L.i("提取声纹：已取消"); mvxMsg.value = tr("已取消"); return }
+        L.e("提取声纹失败", t)
+        mvxMsg.value = tr("失败：{0}", t.message ?: t.javaClass.simpleName)
+    }
+    /** 16 kHz 单声道 → 裁首尾静音 → 有效语音够 3 s → 加载编码器跑一次 → 立即释放 */
+    private fun mvxProcess(x16: FloatArray, src: String) {
+        val tr0 = MeanVc2Speaker.trim(x16)
+        L.i("提取声纹：裁静音 头 ${tr0.headMs}ms 尾 ${tr0.tailMs}ms，剩 ${tr0.wav.size * 1000L / MeanVc2Speaker.SR}ms，有效语音 ${tr0.voicedMs}ms")
+        if (tr0.voicedMs < MeanVc2Speaker.MIN_VOICED_MS) {
+            mvxMsg.value = tr("有效语音只有 {0} 秒，至少要 3 秒：请离麦克风近一些，用平常的音量连续说话后重录", "%.1f".format(tr0.voicedMs / 1000f))
+            return
+        }
+        val wav = if (tr0.wav.size > MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) tr0.wav.copyOf(MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) else tr0.wav
+        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取声纹"))
+        val f = MeanVc2Store.speakerFile(ctx) ?: throw IllegalStateException(tr("还没下载说话人编码器"))
+        mvxStage.value = tr("加载说话人编码器…")
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        val emb = MeanVc2Speaker.load(f, threads).use { enc ->
+            L.i("提取声纹：编码器已加载 ${enc.loadMs}ms（线程 $threads）")
+            if (mvxCancel) throw java.util.concurrent.CancellationException()
+            mvxStage.value = tr("正在提取声纹…")
+            val t0 = System.nanoTime()
+            enc.embed(wav).also { L.i("提取声纹：编码 ${wav.size * 1000L / MeanVc2Speaker.SR}ms 音频用时 ${(System.nanoTime() - t0) / 1_000_000}ms，模长 ${"%.3f".format(kotlin.math.sqrt(it.sumOf { v -> v.toDouble() * v }))}") }
+        }
+        L.i("提取声纹：编码器已释放")
+        mvxResult.value = Mv2Extracted(emb, tr0.voicedMs, wav.size * 1000 / MeanVc2Speaker.SR, src)
+    }
+    fun mvxDiscard() { mvxResult.value = null; mvxMsg.value = null }
+    /** 存成声纹音色 <音色>_mv2.emb（与测试声纹同格式），显示名 = [name]；返回是否成功 */
+    fun mvxSave(name: String): Boolean {
+        val r = mvxResult.value ?: return false
+        val nm = name.trim().take(40)
+        if (nm.isEmpty()) { mvxMsg.value = tr("请输入名称"); return false }
+        val d = ModelStore.internalDir(ctx).apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.ROOT).format(java.util.Date())
+        var v = "vp$stamp"; var i = 2
+        while (ModelStore.isMv2(ctx, v) || ModelStore.voices(ctx).contains(v)) v = "vp${stamp}_${i++}"
+        val ok = runCatching {
+            writeAtomic(File(d, ModelStore.mv2Emb(v))) { tmp -> tmp.writeText(MeanVc2Speaker.embText(r.emb)) }
+            MeanVc2Live.readEmb(File(d, ModelStore.mv2Emb(v)))
+        }.onFailure { L.e("提取声纹：保存失败", it); mvxMsg.value = tr("保存失败：{0}", it.message) }.isSuccess
+        if (!ok) return false
+        ModelStore.setVoiceAlias(ctx, v, nm)
+        L.i("提取声纹：已保存声纹音色 $v（显示名「$nm」，有效语音 ${r.voicedMs}ms，来源 ${r.src}）")
+        refreshVoices()
+        mvxResult.value = null
+        mvxMsg.value = tr("已保存为音色「{0}」，在变声页的音色列表里选它即可用 MeanVC2 实时变声", nm)
+        return true
     }
     val fcpeProgress = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     /** 仓库里拿不到 FCPE 时弹提示：true = 没添加/没启用模型仓库，false = 仓库里没有 FCPE；null = 不弹 */
@@ -3248,11 +3402,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     private fun writeVoiceZip(os: java.io.OutputStream, v: String, withBase: Boolean, withCfg: Boolean): Int {
         val files = voiceExportFiles(v, withBase)
-        if (files.none { ModelStore.VOICE_RE.matches(it.name) }) throw IllegalStateException(tr("这个音色没有可导出的模型文件"))
+        // MeanVC2 声纹音色只有 <音色>_mv2.emb（256 个数），也可导出；导入方按文件名识别为声纹音色，无需下载编码器
+        if (files.none { ModelStore.VOICE_RE.matches(it.name) || ModelStore.MV2_RE.matches(it.name) }) throw IllegalStateException(tr("这个音色没有可导出的模型文件"))
+        val mv2 = files.any { ModelStore.MV2_RE.matches(it.name) }
         java.util.zip.ZipOutputStream(os.buffered(1 shl 20)).use { z ->
             z.setLevel(java.util.zip.Deflater.BEST_SPEED)
             val man = org.json.JSONObject()
                 .put("format", 1).put("voice", v).put("name", voiceLabel(v))
+                .apply { if (mv2) put("engine", "meanvc2") }
                 .put("app", BuildConfig.VERSION_NAME).put("exportedAt", System.currentTimeMillis())
                 .put("files", org.json.JSONArray(files.map { org.json.JSONObject().put("name", it.name).put("size", it.length()) }))
                 .put("note", "MicMask 音色导出包：在 MicMask「AI 变声 › 导入模型」选择本 zip 即可导入。请勿传播未经授权的角色/真人音色。")

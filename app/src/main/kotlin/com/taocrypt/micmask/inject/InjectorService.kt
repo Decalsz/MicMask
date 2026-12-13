@@ -1919,7 +1919,8 @@ class InjectorService : Binder {
     @Synchronized private fun ensureEngine(): LiveRvc =
         engine ?: newEngine { n -> models[n]?.also { synchronized(loadedNames) { loadedNames += n } } }.also {
             it.pickCache = File(MODEL_DIR, "pick.txt")
-            it.onConfig = { blockMs -> tierPrimeMs = blockMs + 80; livePrimeMs = tierPrimeMs; slog('I', "预缓冲跟随档位 → ${livePrimeMs}ms") }
+            it.onConfig = { blockMs -> tierPrimeMs = blockMs + 80; livePrimeMs = tierPrimeMs
+                slog('I', if (it.mv2Active) "MeanVC2 开播预缓冲 → ${livePrimeMs}ms（会话开始与断流后攒够这么多才出声；下限不随无断流下调）" else "预缓冲跟随档位 → ${livePrimeMs}ms") }
             engine = it
         }
 
@@ -3959,7 +3960,9 @@ class InjectorService : Binder {
                     liveLevelDb = (10 * Math.log10(e2 / hop + 1e-12)).toFloat()
                     liveFrames++
                     prime = SR * livePrimeMs / 1000
-                    val bufferedAi = liveRvcHere && !linkRx && (schedPr3 || profileKey != null)
+                    // MeanVC2 声纹音色（feat/meanvc2）：输出是 0/1/2 块突发，不走 RVC 的 RvcPlayout（按块长与测速配置定目标），用简单预缓冲 + 下面的自适应
+                    val mv2Here = liveRvcHere && engine?.mv2Active == true
+                    val bufferedAi = liveRvcHere && !linkRx && !mv2Here && (schedPr3 || profileKey != null)
                     val under: Boolean
                     val k: Int
                     if (bufferedAi) {
@@ -3982,7 +3985,8 @@ class InjectorService : Binder {
                         if (!before && k > 0) fadeInNext = true
                         if (under && rvcPlayout.usedMeasuredStartup) engine?.rejectMeasuredStart()
                     } else {
-                        if (!primed && outRing.size() >= prime) { primed = true; fadeInNext = true; if (linkRx) { rxRate.reset(keepDrift = true); rxEverPrimed = true } }
+                        if (!primed && outRing.size() >= prime) { primed = true; fadeInNext = true; if (linkRx) { rxRate.reset(keepDrift = true); rxEverPrimed = true }
+                            if (mv2Here) slog('I', "MeanVC2 开播：输出缓冲 ${outRing.size() * 1000 / SR}ms（开播量 ${prime * 1000 / SR}ms，断流 $underruns 次）") }
                         k = if (primed) (if (linkRx) rxRate.read(ext, hop) else outRing.read(ext, 0, hop)) else 0
                         under = primed && k < hop
                         if (under) primed = false
@@ -4003,10 +4007,11 @@ class InjectorService : Binder {
                         if (!nearRb) engine?.takeIf { engineState == "运行" }?.noteTrouble("断流") }
                     // after-211：预缓冲自适应（天玑 0.5 s 档 outBuf 长期 500–1050 ms、整段断流 3 次，预缓冲 580 ms 偏保守）
                     if (!bufferedAi && !linkRx && liveRvcHere && tierPrimeMs > 0 && (primed || under)) {
-                        val floor = maxOf(220, (tierPrimeMs - 80) * 6 / 10)
+                        // MeanVC2：下限就是开播量（300 ms，P1 断流修复），断流时最多再加 120 ms；平稳段延迟由静音段「输出缓冲收回」压谷底，不靠收预缓冲
+                        val floor = if (mv2Here) tierPrimeMs else maxOf(220, (tierPrimeMs - 80) * 6 / 10)
                         if (primeAdaptNs == 0L) primeAdaptNs = nowRd
                         if (under && System.nanoTime() - lastRecRebuildNs >= 1_500_000_000L) {
-                            val nv = minOf(tierPrimeMs, livePrimeMs + 120)
+                            val nv = minOf(if (mv2Here) tierPrimeMs + 120 else tierPrimeMs, livePrimeMs + 120)
                             if (nv != livePrimeMs) { slog('I', "预缓冲自适应：断流，${livePrimeMs}ms → ${nv}ms"); livePrimeMs = nv }
                             primeAdaptNs = nowRd
                         } else if (nowRd - primeAdaptNs >= 20_000_000_000L) {

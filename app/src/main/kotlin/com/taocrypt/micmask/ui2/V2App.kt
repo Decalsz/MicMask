@@ -253,6 +253,7 @@ fun V2App(vm: MainViewModel) {
                 when (page) {
                     "tts" -> SubPage(tr("文字转语音"), { sub = null }) { TtsPage(vm, st) }
                     "file" -> SubPage(tr("文件变声"), { sub = null }) { FilePage(vm, st) }
+                    "mv2extract" -> SubPage(tr("提取声纹"), { sub = null }) { Mv2ExtractPage(vm, st) }
                     "whitelist" -> SubPage(tr("目标应用"), { sub = null }) { WhitelistPage(vm) }
                     "zygtargets" -> SubPage(tr("进程内供音目标应用"), { sub = null }) { WhitelistPage(vm, zyg = true, restart = st.zygRestart) }
                     "theme" -> SubPage(tr("外观"), { sub = null }) { ThemePage(ui) }
@@ -1430,6 +1431,7 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
             ArrowPreference(title = tr("文件变声"), summary = tr("导入或录制音频整段转换，基于 RVC 合成"), onClick = { open("file") })
             ArrowPreference(title = tr("文字转语音"), summary = tr("输入文字合成语音，基于 GPT-SoVITS 合成"), onClick = { open("tts") })
+            ArrowPreference(title = tr("提取声纹"), summary = tr("录几秒或选一段音频，生成声纹音色，基于 MeanVC2 实时变声（实验）"), onClick = { open("mv2extract") })
         }
     }
 }
@@ -2942,6 +2944,11 @@ private fun MeanVc2BenchUi(vm: MainViewModel) {
     }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
     if (ready && !busy) Text(tr("删除 MeanVC2 模型（{0} MB）", vm.mvcSizeMb()), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable {
         vm.mvcDelete(); ready = false
+    }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+    // P2：提取声纹用的说话人编码器（约 387 MB）一键删除；提取时会再次提示下载
+    var spkMb by remember(res) { mutableStateOf(if (vm.mvxEncoderReady() || vm.mvxEncoderMb() > 0) vm.mvxEncoderMb() else -1L) }
+    if (spkMb >= 0 && !busy && !vm.mvxBusy()) Text(tr("删除说话人编码器（{0} MB）", spkMb), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable {
+        vm.mvxDeleteEncoder(); spkMb = -1L
     }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
     if (ask) {
         top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("下载 MeanVC2 模型"), onDismissRequest = { ask = false }) {

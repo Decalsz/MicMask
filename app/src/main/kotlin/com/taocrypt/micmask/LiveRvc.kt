@@ -746,7 +746,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
         }
         val m = mv2 ?: MeanVc2Live(2).also { mv2 = it }
         m.load({ g -> MeanVc2Stream.SHELL[g]?.let { open0(it) as? File } }, open0(MeanVc2Stream.SHELL_EMB) as File, onLog)
-        onConfig?.invoke(MeanVc2Live.BLOCK_MS)
+        // 注入服务的预缓冲 = 回调值 + 80 ms → 开播量 MeanVc2Live.PRIME_MS（P1 断流修复：200 → 300 ms）
+        onConfig?.invoke(MeanVc2Live.PRIME_MS - 80)
     }
 
     private fun mv2Drop() { mv2?.let { it.release(); mv2 = null; L.i("live 切回 RVC 音色：释放 MeanVC2") } }
