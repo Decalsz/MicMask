@@ -163,8 +163,7 @@ import kotlin.math.sin
 
 // ------------------------------------------------------------------ 外观设置（存 prefs "ui"）
 
-private val KeyColors get() = listOf(tr("壁纸取色") to null, tr("蓝") to Color(0xFF3482FF), tr("绿") to Color(0xFF36D167),
-    tr("紫") to Color(0xFF7C4DFF), tr("橙") to Color(0xFFFF5722), tr("粉") to Color(0xFFE91E63), tr("青") to Color(0xFF00BCD4))
+// 主色列表 KeyColors、主题决定逻辑 micMaskThemeController / OledTheme 在 AppTheme.kt（App 与快捷录音悬浮窗共用）
 
 private class UiPrefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("ui", 0)
@@ -174,29 +173,7 @@ private class UiPrefs(ctx: Context) {
     var glass by mutableStateOf(sp.getBoolean("glass", true))
     var oled by mutableStateOf(sp.getBoolean("oled", false))     // 深色时背景纯黑
     fun save() = sp.edit().putInt("mode", mode).putBoolean("monet", monet).putInt("key", key).putBoolean("glass", glass).putBoolean("oled", oled).apply()
-    fun controller(): ThemeController {
-        val m = when (mode) {
-            1 -> if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
-            2 -> if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
-            else -> if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-        }
-        return if (monet) ThemeController(m, keyColor = KeyColors.getOrNull(key)?.second, paletteStyle = ThemePaletteStyle.TonalSpot)
-        else ThemeController(m)
-    }
-}
-
-/** 深色 + 纯黑开启时，把背景/表面换成 #000，卡片用极深灰保持层次（OLED 省电） */
-@Composable
-private fun OledTheme(controller: ThemeController, oled: Boolean, content: @Composable () -> Unit) {
-    MiuixTheme(controller = controller) {
-        val base = MiuixTheme.colorScheme
-        if (oled && base.background.luminance() < 0.5f) {
-            val black = Color.Black
-            MiuixTheme(colors = base.copy(background = black, surface = black, surfaceVariant = black,
-                surfaceContainer = Color(0xFF121212), surfaceContainerHigh = Color(0xFF1A1A1A),
-                surfaceContainerHighest = Color(0xFF222222)), content = content)
-        } else content()
-    }
+    fun controller(): ThemeController = micMaskThemeController(mode, monet, key)
 }
 
 /** v2 界面：四栏（变声〔AI 变声 / 普通变声 / 虚拟声卡 三段〕/ 传音 / 语音 / 设置）+ 二级页，悬浮液态玻璃底栏 */
@@ -1455,7 +1432,7 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
             ArrowPreference(title = tr("文件变声"), summary = tr("导入或录制音频整段转换，基于 RVC 合成"), onClick = { open("file") })
             ArrowPreference(title = tr("文字转语音"), summary = tr("输入文字合成语音，基于 GPT-SoVITS 合成"), onClick = { open("tts") })
-            ArrowPreference(title = tr("提取音色模型"), summary = tr("录几秒或选一段音频提取音色，基于 MeanVC2 合成"), onClick = { open("mv2extract") })
+            ArrowPreference(title = tr("提取音色模型"), summary = tr("录音或选音频提取，基于 MeanVC2"), onClick = { open("mv2extract") })
         }
     }
 }

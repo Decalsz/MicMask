@@ -10,8 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -26,11 +24,71 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.taocrypt.micmask.ui2.MicMaskTheme
 import kotlinx.coroutines.flow.MutableStateFlow
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.abs
@@ -46,6 +104,10 @@ import kotlin.math.abs
  *    悬浮窗会提示，录完全是静音时不交回。Android 9 及以下只有麦克风。
  * 前台服务类型：麦克风 = microphone，系统声音 = mediaProjection（Android 14 起拿 MediaProjection 前必须已是该类型的前台服务）。
  * 悬浮窗权限沿用 [FloatingPlayService.canDraw]（OverlayPerm 三路判断）。
+ *
+ * 界面：ComposeView + 与 App 相同的 Miuix 主题（[MicMaskTheme]：深浅色 / 动态取色 / 主色 / 纯黑跟随「外观」设置），
+ * Miuix Card / Text / Button + Material Icons Outlined；Service 里没有 Activity，用 [OverlayOwner] 给 view tree 提供生命周期与状态保存。
+ * 拖动由外层 [DragFrame] 处理：按下后移动超过 touch slop 才拦截成拖动，点按钮不会误拖。
  */
 class QuickRecService : Service() {
     companion object {
@@ -76,10 +138,16 @@ class QuickRecService : Service() {
     private val h = Handler(Looper.getMainLooper())
     private var wm: WindowManager? = null
     private var root: View? = null
-    private var timeTv: TextView? = null
-    private var hintTv: TextView? = null
-    private var recBtn: TextView? = null
-    private var doneBtn: TextView? = null
+    private var owner: OverlayOwner? = null
+
+    // 悬浮窗界面状态（只在主线程改，Compose 自动重组）
+    /** 0 未开始 / 1 录音中 / 2 已停止 */
+    private var phase by mutableIntStateOf(0)
+    private var timeText by mutableStateOf("00:00")
+    private var hintText by mutableStateOf("")
+    /** 提示行用警示色（静音 / 太短 / 启动失败） */
+    private var hintWarn by mutableStateOf(false)
+    private var doneOk by mutableStateOf(false)
 
     private var target = ""
     private var src = 0
@@ -141,59 +209,116 @@ class QuickRecService : Service() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-    private fun btn(t: String, onClick: () -> Unit) = TextView(this).apply {
-        text = t; textSize = 14f; setTextColor(0xFFFFFFFF.toInt()); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
-        setPadding(dp(12), dp(6), dp(12), dp(6))
-        background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0xFF3A4656.toInt()) }
-        setOnClickListener { onClick() }
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
     private fun addWindow() {
         val w = getSystemService(Context.WINDOW_SERVICE) as WindowManager; wm = w
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(10))
-            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(0xEE1B2430.toInt()); setStroke(dp(1), 0xFF5CE1E6.toInt()) }
-            elevation = 8f
-        }
-        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(TextView(this).apply { text = if (src == 1) tr("录其他 App 的声音") else tr("录麦克风"); textSize = 12f; setTextColor(0xFF9FB3C8.toInt()) },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(TextView(this).apply { text = "✕"; textSize = 15f; setTextColor(0xFF9FB3C8.toInt()); setPadding(dp(10), dp(2), dp(2), dp(2)); setOnClickListener { close(false) } })
-        box.addView(head)
-        timeTv = TextView(this).apply { text = "00:00"; textSize = 22f; setTextColor(0xFF5CE1E6.toInt()); typeface = Typeface.MONOSPACE; gravity = Gravity.CENTER }
-        box.addView(timeTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        hintTv = TextView(this).apply { text = tr("点「开始」录音"); textSize = 11f; setTextColor(0xFF9FB3C8.toInt()); gravity = Gravity.CENTER; maxWidth = dp(200) }
-        box.addView(hintTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) }
-        recBtn = btn(tr("开始")) { if (recording) stopRec() else startRec() }
-        doneBtn = btn(tr("完成")) { finish() }.apply { alpha = 0.4f; isEnabled = false }
-        row.addView(recBtn); row.addView(View(this), LinearLayout.LayoutParams(dp(8), 1)); row.addView(doneBtn)
-        box.addView(row)
+        phase = 0; timeText = "00:00"; hintText = tr("点「开始」录音"); hintWarn = false; doneOk = false
         val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
             val sp = Prefs.main(applicationContext); x = sp.getInt("qrec_x", dp(24)); y = sp.getInt("qrec_y", dp(200))
         }
-        // 拖动：按住空白处或计时区拖；按钮自己处理点击
-        val drag = object : View.OnTouchListener {
-            var dx = 0f; var dy = 0f; var sx = 0; var sy = 0
-            override fun onTouch(v: View, e: MotionEvent): Boolean {
-                when (e.action) {
-                    MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = p.x; sy = p.y; return true }
-                    MotionEvent.ACTION_MOVE -> { p.x = sx + (e.rawX - dx).toInt(); p.y = sy + (e.rawY - dy).toInt(); runCatching { w.updateViewLayout(box, p) }; return true }
-                    MotionEvent.ACTION_UP -> { Prefs.main(applicationContext).edit().putInt("qrec_x", p.x).putInt("qrec_y", p.y).apply(); return true }
-                }
-                return false
-            }
-        }
-        box.setOnTouchListener(drag); timeTv?.setOnTouchListener(drag); hintTv?.setOnTouchListener(drag)
-        runCatching { w.addView(box, p) }.onFailure {
+        val o = OverlayOwner().also { it.create() }; owner = o
+        val frame = DragFrame(this, w, p)
+        frame.setViewTreeLifecycleOwner(o); frame.setViewTreeSavedStateRegistryOwner(o); frame.setViewTreeViewModelStoreOwner(o)
+        frame.addView(ComposeView(this).apply { setContent { MicMaskTheme(this@QuickRecService) { Panel() } } },
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+        runCatching { w.addView(frame, p) }.onFailure {
             L.e("快捷录音：悬浮窗添加失败", it); Toast.makeText(this, tr("悬浮窗添加失败：{0}", it.message), Toast.LENGTH_LONG).show(); close(false); return
         }
-        root = box
+        root = frame
+    }
+
+    /** 外层容器：移动超过 touch slop 才拦截为拖动（子按钮收到 CANCEL，不会误点），松手记住位置 */
+    @SuppressLint("ViewConstructor")
+    private inner class DragFrame(ctx: Context, val w: WindowManager, val p: WindowManager.LayoutParams) : FrameLayout(ctx) {
+        private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+        private var dx = 0f; private var dy = 0f; private var sx = 0; private var sy = 0; private var dragging = false
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = p.x; sy = p.y; dragging = false }
+                MotionEvent.ACTION_MOVE -> if (!dragging && (abs(e.rawX - dx) > slop || abs(e.rawY - dy) > slop)) dragging = true
+            }
+            return dragging
+        }
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { dx = e.rawX; dy = e.rawY; sx = p.x; sy = p.y }
+                MotionEvent.ACTION_MOVE -> { dragging = true; p.x = sx + (e.rawX - dx).toInt(); p.y = sy + (e.rawY - dy).toInt(); runCatching { w.updateViewLayout(this, p) } }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) Prefs.main(applicationContext).edit().putInt("qrec_x", p.x).putInt("qrec_y", p.y).apply()
+                    dragging = false
+                }
+            }
+            return true
+        }
+    }
+
+    /** 悬浮窗内容：与 App 一致的 Miuix 卡片 */
+    @Composable
+    private fun Panel() {
+        val cs = MiuixTheme.colorScheme
+        val shape = RoundedCornerShape(16.dp)
+        val summary = cs.onSurfaceVariantSummary
+        val recRed = Color(0xFFE5484D)
+        // 外留 8dp 给阴影
+        Box(Modifier.padding(8.dp)) {
+            Card(Modifier.width(232.dp).shadow(6.dp, shape).border(0.5.dp, cs.dividerLine, shape), cornerRadius = 16.dp,
+                insideMargin = PaddingValues(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 12.dp)) {
+                // 标题行：录音圆点 + 音源 + 关闭
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (phase == 1) {
+                        val t = rememberInfiniteTransition(label = "dot")
+                        val a by t.animateFloat(1f, 0.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dotA")
+                        Box(Modifier.size(8.dp).alpha(a).clip(CircleShape).background(recRed))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (src == 1) tr("录其他 App 的声音") else tr("录麦克风"), Modifier.weight(1f), fontSize = 13.sp, color = summary, maxLines = 1)
+                    IconButton(onClick = { close(false) }, minWidth = 36.dp, minHeight = 36.dp) {
+                        Icon(Icons.Outlined.Close, tr("关闭"), Modifier.size(18.dp), tint = summary)
+                    }
+                }
+                PanelBody {
+                    Text(timeText, Modifier.fillMaxWidth(), fontSize = 30.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+                        color = if (phase == 1) cs.primary else cs.onSurface,
+                        style = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"))
+                    Text(hintText, Modifier.fillMaxWidth().padding(top = 2.dp), fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center,
+                        color = if (hintWarn) cs.error else summary)
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val recPrimary = phase != 2 || !doneOk
+                        when (phase) {
+                            1 -> PanelBtn(Icons.Outlined.Stop, tr("停止"), true, true, Modifier.weight(1f)) { stopRec() }
+                            2 -> PanelBtn(Icons.Outlined.Refresh, tr("重录"), recPrimary, true, Modifier.weight(1f)) { startRec() }
+                            else -> PanelBtn(Icons.Outlined.Mic, tr("开始"), true, true, Modifier.weight(1f)) { startRec() }
+                        }
+                        PanelBtn(Icons.Outlined.Check, tr("完成"), phase == 2 && doneOk, doneOk && phase != 1, Modifier.weight(1f)) { finish() }
+                    }
+                }
+            }
+        }
+    }
+
+    /** 右侧留出与标题行关闭按钮对齐的边距（卡片 end 内边距只有 6dp，内容区补到 14dp） */
+    @Composable
+    private fun PanelBody(content: @Composable () -> Unit) {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(end = 8.dp)) { content() }
+    }
+
+    @Composable
+    private fun PanelBtn(icon: ImageVector, text: String, primary: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+        val colors = if (primary) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors()
+        Button(onClick = onClick, modifier = modifier, enabled = enabled, colors = colors, minWidth = 0.dp, minHeight = 38.dp,
+            insideMargin = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+            val fg = when {
+                !enabled -> if (primary) MiuixTheme.colorScheme.disabledOnPrimaryButton else MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                primary -> MiuixTheme.colorScheme.onPrimary
+                else -> MiuixTheme.colorScheme.onSecondaryVariant
+            }
+            Icon(icon, null, Modifier.size(18.dp), tint = fg)
+            Spacer(Modifier.width(4.dp))
+            Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = fg, maxLines = 1)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -211,13 +336,13 @@ class QuickRecService : Service() {
 
     private fun startRec() {
         if (recording) return
-        val rec = runCatching { buildRecord() }.getOrElse { L.e("快捷录音：AudioRecord 创建失败", it); hintTv?.text = tr("录音启动失败：{0}", it.message ?: ""); return }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); hintTv?.text = tr("录音启动失败：麦克风可能被占用"); return }
+        val rec = runCatching { buildRecord() }.getOrElse { L.e("快捷录音：AudioRecord 创建失败", it); hintText = tr("录音启动失败：{0}", it.message ?: ""); hintWarn = true; return }
+        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); hintText = tr("录音启动失败：麦克风可能被占用"); hintWarn = true; return }
         val dir = File(cacheDir, "quickrec").apply { mkdirs(); listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.delete() } }
         val f = File(dir, tr("快捷录音") + " " + java.text.SimpleDateFormat("MMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".wav")
         out = f; recMs = 0; peak = 0; silentMs = 0; recording = true
-        recBtn?.text = tr("停止"); doneBtn?.isEnabled = false; doneBtn?.alpha = 0.4f
-        hintTv?.text = if (src == 1) tr("正在录其他 App 的声音…") else tr("正在录麦克风…")
+        phase = 1; doneOk = false; timeText = "00:00"; hintWarn = false
+        hintText = if (src == 1) tr("正在录其他 App 的声音…") else tr("正在录麦克风…")
         th = Thread({
             var bytes = 0L
             try {
@@ -257,9 +382,9 @@ class QuickRecService : Service() {
     private fun tick() {
         if (!recording) return
         val s = recMs / 1000
-        timeTv?.text = "%02d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
-        if (src == 1 && silentMs >= 3000) hintTv?.text = tr("一直是静音：正在播放的 App 可能禁止录制它的声音（部分音乐、视频、通话 App），换个 App 或改用麦克风")
-        else if (src == 1) hintTv?.text = tr("正在录其他 App 的声音…")
+        timeText = "%02d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
+        if (src == 1 && silentMs >= 3000) { hintText = tr("一直是静音：正在播放的 App 可能禁止录制它的声音（部分音乐、视频、通话 App），换个 App 或改用麦克风"); hintWarn = true }
+        else if (src == 1) { hintText = tr("正在录其他 App 的声音…"); hintWarn = false }
         h.postDelayed({ tick() }, 200)
     }
 
@@ -267,12 +392,12 @@ class QuickRecService : Service() {
         if (!recording) return
         recording = false
         runCatching { th?.join(1500) }; th = null
-        recBtn?.text = tr("重录")
         val ok = recMs >= MIN_MS
-        doneBtn?.isEnabled = ok; doneBtn?.alpha = if (ok) 1f else 0.4f
+        phase = 2; doneOk = ok
         val s = recMs / 1000
-        timeTv?.text = "%02d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
-        hintTv?.text = when {
+        timeText = "%02d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
+        hintWarn = !ok || peak < 4
+        hintText = when {
             !ok -> tr("太短了，至少录 1 秒")
             peak < 4 -> tr("录到的全是静音：正在播放的 App 可能禁止录制它的声音，重录或改用麦克风")
             else -> tr("已录 {0} 秒，点「完成」回到 MicMask", s)
@@ -298,6 +423,7 @@ class QuickRecService : Service() {
         runCatching { th?.join(1500) }; th = null
         if (!delivered) out?.delete()
         root?.let { r -> runCatching { wm?.removeView(r) } }; root = null
+        owner?.destroy(); owner = null
         runCatching { projection?.stop() }; projection = null
         h.removeCallbacksAndMessages(null)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -317,4 +443,23 @@ object QuickRec {
     /** 录屏授权意图（只用于拿 MediaProjection 录声音） */
     fun captureIntent(ctx: Context): Intent = (ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).createScreenCaptureIntent()
     val playbackSupported get() = Build.VERSION.SDK_INT >= 29
+}
+
+/** Service 里给 ComposeView 用的生命周期 / 状态保存 / ViewModelStore 宿主：随悬浮窗创建与销毁驱动 */
+private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
+    private val reg = LifecycleRegistry(this)
+    private val ssc = SavedStateRegistryController.create(this)
+    private val store = ViewModelStore()
+    override val lifecycle: Lifecycle get() = reg
+    override val savedStateRegistry: SavedStateRegistry get() = ssc.savedStateRegistry
+    override val viewModelStore: ViewModelStore get() = store
+    fun create() {
+        ssc.performAttach(); ssc.performRestore(null)
+        reg.handleLifecycleEvent(Lifecycle.Event.ON_CREATE); reg.handleLifecycleEvent(Lifecycle.Event.ON_START); reg.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+    }
+    fun destroy() {
+        if (reg.currentState == Lifecycle.State.DESTROYED || reg.currentState == Lifecycle.State.INITIALIZED) return
+        reg.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE); reg.handleLifecycleEvent(Lifecycle.Event.ON_STOP); reg.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        store.clear()
+    }
 }
