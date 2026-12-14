@@ -115,7 +115,7 @@ object AboutLinks {
         Triple("MeanVC2-ONNX", tr("MeanVC2 的 ONNX 导出（kiarina，Apache-2.0）；MicMask 的 MeanVC2 流式推理与声纹提取逐行移植自其 meanvc2_onnx"), "https://github.com/kiarina/meanvc2_onnx"),
         Triple("Vocos", tr("MeanVC2 使用的声码器（Copyright (c) 2023 Charactr Inc.，MIT）"), "https://github.com/gemelo-ai/vocos"),
         Triple("WavLM", tr("说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）"), "https://github.com/microsoft/unilm/tree/master/wavlm"),
-        Triple(tr("说话人编码器（UniSpeech）"), tr("提取声纹用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发"), "https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification"),
+        Triple(tr("说话人编码器（UniSpeech）"), tr("提取音色模型用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发"), "https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification"),
         Triple("ONNX Runtime", tr("端侧推理引擎"), "https://github.com/microsoft/onnxruntime"),
         Triple("Shizuku", tr("免 Root 获取 shell 权限，注入麦克风"), "https://github.com/RikkaApps/Shizuku"),
         Triple("Miuix", tr("界面组件库"), "https://github.com/compose-miuix-ui/miuix"),

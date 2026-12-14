@@ -1,6 +1,7 @@
 package com.taocrypt.micmask
 
 import micmask.core.Resample3
+import micmask.core.SolaPitchShifter
 import java.io.File
 
 /**
@@ -20,7 +21,9 @@ import java.io.File
  *
  * 静音门限：低于门限仍照常推理（保持 ASR/DiT 缓存与节拍连续，输出乘 0）；连续静音超过 [IDLE_RESET_MS] 才停推理、
  * 按输入长度推静音，再开口时 reset 流式状态（多一次约 250 ms 首出延迟，由播放端的积压裁剪吸收）。
- * 变调：MeanVC2 输出的是目标声纹自己的音高，P1 不做移调（P3 计划做后处理移调）。
+ * 音高偏移（P3）：MeanVC2 已把音高映射到目标声纹的音域，「音高偏移」只对 48 kHz 输出整体移调（[SolaPitchShifter]，0 半音完全旁路）。
+ * 音色热切换（P3）：[swap] 把新声纹交给推理线程 setTarget（跑 gtm 并重置流式状态）。防断流：推理线程保留最近 [SWAP_HIST_MS] 的
+ * 16 kHz 输入，重置后先补喂，再从新输出开头丢掉与旧流已出部分重叠的样本，开头 [SWAP_FADE_MS] 淡入。
  */
 class MeanVc2Live(private val threads: Int) {
     companion object {
@@ -33,6 +36,10 @@ class MeanVc2Live(private val threads: Int) {
         const val PRIME_MS = 300
         /** 静音暂停期间保留的输入长度，再开口 reset 后先补喂（≥ 首出所需的约 350–400 ms 输入） */
         const val PREROLL_MS = 480
+        /** 热切换声纹时补喂的 16 kHz 输入长度 */
+        const val SWAP_HIST_MS = 640
+        /** 热切换后新输出开头淡入 */
+        const val SWAP_FADE_MS = 5
 
         fun readEmb(f: File): FloatArray {
             val v = f.readText().trim().split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.map { it.toFloat() }.toFloatArray()
@@ -54,10 +61,32 @@ class MeanVc2Live(private val threads: Int) {
 
     val loaded get() = stream != null
 
+    /** 等推理线程换上的新声纹（热切换） */
+    private class Swap(val emb: FloatArray, val key: String, val name: String) { val done = java.util.concurrent.CountDownLatch(1); @Volatile var err: Throwable? = null }
+    @Volatile private var pendingSwap: Swap? = null
+
+    private fun keyOf(emb: File) = emb.length().toString() + ":" + emb.lastModified() + ":" + emb.readText().hashCode()
+
+    /**
+     * 变声中热切换声纹音色（P3）：交给推理线程在两次 process 之间 setTarget，等生效再返回（最多 5 s）。
+     * 声纹没变直接返回；没在运行就当场换。失败抛异常（调用方退回冷启动）。
+     */
+    fun swap(emb: File) {
+        val s = checkNotNull(stream) { "MeanVC2 未加载" }
+        val key = keyOf(emb)
+        if (key == embKey) { L.i("MeanVC2 实时：热切换声纹与当前相同，跳过"); return }
+        val v = readEmb(emb)
+        if (!running) { s.setTarget(v); embKey = key; L.i("MeanVC2 实时：未在运行，直接换声纹（${emb.name}）"); return }
+        val sw = Swap(v, key, emb.name)
+        pendingSwap = sw
+        if (!sw.done.await(5, java.util.concurrent.TimeUnit.SECONDS)) { pendingSwap = null; throw IllegalStateException("推理线程 5 s 内没换上新声纹") }
+        sw.err?.let { throw it }
+    }
+
     /** [file] 图名 → 文件；[emb] 声纹文件。模型已在就只换声纹 */
     fun load(file: (String) -> File?, emb: File, onLog: (String) -> Unit) {
         check(!running) { "推理运行中不能重载" }
-        val key = emb.length().toString() + ":" + emb.lastModified() + ":" + emb.readText().hashCode()
+        val key = keyOf(emb)
         val fresh = stream == null
         val s = stream ?: run {
             onLog("加载 MeanVC2 …")
@@ -77,22 +106,32 @@ class MeanVc2Live(private val threads: Int) {
         }
     }
 
-    fun start(io: LiveRvc.Io, gateDb: () -> Float) {
+    fun start(io: LiveRvc.Io, gateDb: () -> Float, semis: () -> Float) {
         val s = checkNotNull(stream) { "MeanVC2 未加载" }
         if (running) return
         s.reset(); steps = 0; gatedMs = 0; over = 0; synchronized(wStep) { wStep.clear() }
         running = true
         th = Thread({
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
-            try { loop(s, io, gateDb) }
+            try { loop(s, io, gateDb, semis) }
             catch (_: InterruptedException) {}
             catch (t: Throwable) { L.e("MeanVC2 实时：推理线程异常", t); running = false }
         }, "mv2-live").apply { start() }
-        L.i("MeanVC2 实时：开始（每 ${PULL * 1000 / SR48}ms 拉取，块 ${BLOCK_MS}ms，开播预缓冲 ${PRIME_MS}ms，静音后补喂 ${PREROLL_MS}ms，线程 $threads，不移调）")
+        L.i("MeanVC2 实时：开始（每 ${PULL * 1000 / SR48}ms 拉取，块 ${BLOCK_MS}ms，开播预缓冲 ${PRIME_MS}ms，静音后补喂 ${PREROLL_MS}ms，线程 $threads，音高偏移 ${semis()} 半音（${SolaPitchShifter.ALGO}）")
     }
 
-    private fun loop(s: MeanVc2Stream, io: LiveRvc.Io, gateDb: () -> Float) {
+    private fun loop(s: MeanVc2Stream, io: LiveRvc.Io, gateDb: () -> Float, semis: () -> Float) {
         val down = Resample3.Down(); val up = Resample3.Up()
+        // 音高偏移：48 kHz 输出整体移调（0 半音旁路）
+        val ps = SolaPitchShifter(SR48)
+        var lastSemis = Float.NaN
+        // 热切换用：最近 SWAP_HIST_MS 的 16 kHz 输入环，以及自上次重置起已喂 / 已出的 16 kHz 样本数
+        val histN = MeanVc2Stream.SR * SWAP_HIST_MS / 1000
+        val hist16 = FloatArray(histN); var hW = 0; var hFill = 0
+        var fed16 = 0L; var out16 = 0L
+        /** 热切换后从新输出开头丢掉的 48 kHz 样本数；丢完后淡入 */
+        var dropLeft = 0; var fadeLeft = 0
+        val fadeN = SR48 * SWAP_FADE_MS / 1000
         var quietMs = 0L
         var idle = false
         var statT = System.nanoTime(); var nCalls = 0; var maxMs = 0L
@@ -105,6 +144,28 @@ class MeanVc2Live(private val threads: Int) {
             val raw = io.pull(PULL)
             if (raw.isEmpty()) { Thread.sleep(5); continue }
             val x = FloatArray(raw.size) { raw[it] / 32768f }
+            val sv = semis()
+            if (sv != lastSemis) {
+                ps.setSemis(sv); lastSemis = sv
+                val (a, b) = ps.delayRangeMs()
+                L.i("MeanVC2 实时：音高偏移 ${"%.1f".format(sv)} 半音（${SolaPitchShifter.ALGO}${if (b > 0f) "，附加延迟 ${"%.1f".format(a)}–${"%.1f".format(b)}ms" else "，旁路"}）")
+            }
+            var swapHist: FloatArray? = null
+            pendingSwap?.let { sw ->
+                pendingSwap = null
+                val t0 = System.nanoTime()
+                try {
+                    s.setTarget(sw.emb); embKey = sw.key
+                    if (!idle) {
+                        swapHist = FloatArray(hFill) { hist16[(hW - hFill + it + histN) % histN] }
+                        val lag = fed16 - out16
+                        dropLeft = ((hFill - lag).coerceAtLeast(0L) * 3).toInt(); fadeLeft = fadeN
+                        L.i("MeanVC2 实时：热切换声纹（${sw.name}）gtm+重置 ${(System.nanoTime() - t0) / 1_000_000}ms，补喂 ${hFill * 1000 / MeanVc2Stream.SR}ms，旧流在途 ${lag * 1000 / MeanVc2Stream.SR}ms，新输出开头丢 ${dropLeft * 1000 / SR48}ms")
+                    } else L.i("MeanVC2 实时：热切换声纹（${sw.name}），当前静音暂停中，再开口时直接用新声纹")
+                    fed16 = 0; out16 = 0; hFill = 0
+                } catch (t: Throwable) { sw.err = t; L.e("MeanVC2 实时：热切换声纹失败", t) }
+                finally { sw.done.countDown() }
+            }
             var peak = 0f; var e = 0.0
             for (v in x) { val a = kotlin.math.abs(v); if (a > peak) peak = a; e += v * v }
             val db = if (e <= 0) -120f else (10 * kotlin.math.log10(e / x.size)).toFloat()
@@ -115,7 +176,8 @@ class MeanVc2Live(private val threads: Int) {
             if (quiet) gatedMs += ms
             var feed = x
             if (idle && !quiet) {
-                idle = false; s.reset(); down.reset(); up.reset()
+                idle = false; s.reset(); down.reset(); up.reset(); ps.reset()
+                fed16 = 0; out16 = 0; hFill = 0; dropLeft = 0; fadeLeft = 0
                 // 开口瞬间输出缓冲（暂停期间一直按输入长度推静音，静音段收回后约 150 ms）不足开播量 → 先补静音到开播量，
                 // 盖住下面补喂这一次的计算（约 3–4 步），不让 resume 时缓冲见底
                 val q = (io as? LiveRvc.BufferedIo)?.firstSpeechOutputSamples()
@@ -136,20 +198,33 @@ class MeanVc2Live(private val threads: Int) {
                 io.push(ShortArray(raw.size)); continue
             }
             val t0 = System.nanoTime()
-            val y16 = s.process(down.process(feed))
+            val x16 = down.process(feed)
+            val in16 = swapHist?.let { it + x16 } ?: x16
+            val y16 = s.process(in16)
+            fed16 += in16.size; out16 += y16.size
+            for (v in x16) { hist16[hW] = v; hW = (hW + 1) % histN }
+            hFill = minOf(histN, hFill + x16.size)
             val dt = (System.nanoTime() - t0) / 1_000_000
             if (y16.isEmpty()) continue
             val n = maxOf(1, (y16.size + 160) / 1920)
             steps += n; nCalls++; if (dt > maxMs) maxMs = dt
             if (dt > BLOCK_MS * n) over++
             synchronized(wStep) { wStep.addLast(dt); while (wStep.size > 30) wStep.removeFirst() }
-            val y = up.process(y16)
+            var y = up.process(y16)
+            if (dropLeft > 0) { val d = minOf(dropLeft, y.size); dropLeft -= d; y = y.copyOfRange(d, y.size) }
+            if (dropLeft == 0 && fadeLeft > 0) {
+                var k = 0
+                while (k < y.size && fadeLeft > 0) { y[k] *= (fadeN - fadeLeft + 0.5f) / fadeN; fadeLeft--; k++ }
+            }
+            y = ps.process(y)
+            if (y.isEmpty()) continue
             val mute = quietMs > 300   // 门限下多于 300 ms 才压静，避免切掉字尾
             val m0 = minOf(muteLeft, y.size); muteLeft -= m0   // 补喂段的输出（静音段转换结果）压成 0
             io.push(ShortArray(y.size) { if (mute || it < m0) 0 else (y[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() })
             val now = System.nanoTime()
             if (now - statT > 5_000_000_000L) {
-                L.m("MeanVC2 实时/5s 步数=$steps 调用=$nCalls 最长=${maxMs}ms 超预算累计=$over 门限静音累计=${gatedMs}ms 输入=${"%.0f".format(db)}dB")
+                L.m("MeanVC2 实时/5s 步数=$steps 调用=$nCalls 最长=${maxMs}ms 超预算累计=$over 门限静音累计=${gatedMs}ms 输入=${"%.0f".format(db)}dB" +
+                    (if (kotlin.math.abs(lastSemis) >= SolaPitchShifter.EPS) " 移调${"%.1f".format(lastSemis)}半音 平均附加延迟${"%.1f".format(ps.takeMeanDelayMs())}ms" else ""))
                 statT = now; nCalls = 0; maxMs = 0
             }
         }

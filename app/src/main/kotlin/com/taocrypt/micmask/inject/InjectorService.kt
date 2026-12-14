@@ -474,6 +474,7 @@ class InjectorService : Binder {
                     val hasMv2 = models.containsKey(com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB)
                     if ((newSynth != oldSynth || hadMv2 || hasMv2) && engine != null) synthDirty = true
                     if (hadMv2 != hasMv2) slog('I', "音色引擎 → ${if (hasMv2) "MeanVC2 声纹" else "RVC"}")
+                    else if (hadMv2 && hasMv2) slog('I', "声纹→声纹：可热切换（只换目标声纹，不重载模型）")
                     if (newSynth != oldSynth) clearSessionTier("换了音色")
                     pruneSynthDirs()
                     slog('I', "收到模型 ${got.joinToString()}")
@@ -1951,7 +1952,8 @@ class InjectorService : Binder {
                 if (!running) return@withEngineLock
                 val why = if (e == null || !e.isRunning || engineState != "运行") "推理没在运行"
                     else if (rebuildEngine) "音色或测速配置需要重新加载"
-                    else hotSwapProfileBlocker() ?: try {
+                    // P3：声纹 → 声纹 只换目标声纹，与 RVC 测速配置无关，不查 hotSwapProfileBlocker
+                    else (if (e.mv2Active && e.mv2Voice) null else hotSwapProfileBlocker()) ?: try {
                         runCatching { android.os.Process.setThreadPriority(-16) }
                         if (profileKey != null) slog('I', "热切换音色：沿用当前测速配置（新音色没有自己的配置或与当前相同）")
                         e.hotSwap({ msg -> engineState = msg; engineProgress() },

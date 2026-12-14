@@ -253,7 +253,7 @@ fun V2App(vm: MainViewModel) {
                 when (page) {
                     "tts" -> SubPage(tr("文字转语音"), { sub = null }) { TtsPage(vm, st) }
                     "file" -> SubPage(tr("文件变声"), { sub = null }) { FilePage(vm, st) }
-                    "mv2extract" -> SubPage(tr("提取声纹"), { sub = null }) { Mv2ExtractPage(vm, st) }
+                    "mv2extract" -> SubPage(tr("提取音色模型"), { sub = null }) { Mv2ExtractPage(vm, st) }
                     "whitelist" -> SubPage(tr("目标应用"), { sub = null }) { WhitelistPage(vm) }
                     "zygtargets" -> SubPage(tr("进程内供音目标应用"), { sub = null }) { WhitelistPage(vm, zyg = true, restart = st.zygRestart) }
                     "theme" -> SubPage(tr("外观"), { sub = null }) { ThemePage(ui) }
@@ -903,8 +903,14 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         Text(if (open) tr("收起 ▴") else tr("展开 ▾"), fontSize = 13.sp, color = Summary)
     }
     if (!open) return
+    // feat/meanvc2 P3：当前是声纹音色（MeanVC2）时隐藏只对 RVC 有效的项
+    val mv2 = remember(st.liveVoice, st.liveVoices) { vm.liveVoiceMv2() }
     // ① 性能与延迟：档位最常用，线程次之，核心分配 / ADPF 少动
     AdvGroupTitle(tr("性能与延迟"), tr("断音、卡顿或想再快一点时先调这里"))
+    if (mv2) {
+        Text(tr("档位"), Modifier.padding(top = 8.dp), fontSize = 14.sp)
+        Text(tr("声纹音色固定用 MeanVC2 120 ms 模型（每 120 ms 推一步），不分档位，也不用调线程"), fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+    } else {
     Text(tr("档位"), Modifier.padding(top = 8.dp), fontSize = 14.sp)
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // 显示顺序：自动 / 高级 0.25s / 标准 0.3s / 省电 0.5s；档位值 0 / 3 / 1 / 2（3 是后加的，不改旧值）
@@ -920,9 +926,11 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     }
     Text(when (st.aiTier) { 3 -> tr("比标准再快约 0.1 秒：用标准档模型每 0.25 秒推一次，算力多约 20%。只建议高端旗舰；跟不上会自动退回标准 0.3s"); 1 -> tr("手机跟不上会断音，且不会自动降档"); 2 -> tr("延迟多约 0.2 秒，算力省约 40%，发热少"); else -> tr("按测速选能跑稳的最低延迟档，频繁断音时自动降到省电") },
         fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+    }
     SwitchPreference(checked = st.showLatNum, onCheckedChange = { vm.setShowLatNum(it) }, title = tr("显示延迟数值"),
         summary = tr("关掉后状态行只显示「流畅 / 偏慢」，长按看数字"))
 
+    if (!mv2) {
     val cores = Runtime.getRuntime().availableProcessors()
     Row(Modifier.padding(top = 14.dp)) { Text(tr("特征线程"), Modifier.weight(1f), fontSize = 14.sp); Text("${st.aiFeatTh}", color = Summary) }
     Slider(value = st.aiFeatTh.toFloat(), onValueChange = { vm.setAiTune(feat = it.roundToInt()) }, valueRange = 1f..8f, steps = 6,
@@ -932,6 +940,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         onValueChangeFinished = { vm.commitAiTune() })
     Text(tr("本机系统报告 {0} 个可用核心。保持默认 3 / 4 时会按本机核心自动调小，一般不用改。要手动改的话：特征和合成两段同时在跑，加起来别超过大核数；拿不准就点「性能测试」让它比较。改档位或线程会重新加载模型，变声中会停顿几秒", cores),
         fontSize = 12.sp, color = Summary)
+    }
     // 绑大核 / ADPF 两个开关 alpha.31 起移到「实验功能 → 调度诊断」（与调度方式、积压处理放在一起，骁龙/天玑默认不同）
 
     // ② 音质与音色：静音门限、检索比例最常用；检索条数上限只影响之后的导入，放最后
@@ -941,6 +950,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         onValueChangeFinished = { vm.commitAiTune() })
     Text(tr("低于它的声音不送进模型（省电、去底噪）。越高越容易把说话当成静音：字被吞就调低，环境吵、有杂音才调高。默认 -60"), fontSize = 12.sp, color = Summary)
 
+    if (!mv2) {
     var idx by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiIndex()) }
     val hasIdx = remember(st.liveVoice, st.liveVoices) { vm.voiceHasIndex() }
     Row(Modifier.padding(top = 14.dp)) { Text(tr("检索比例（index）"), Modifier.weight(1f), fontSize = 14.sp)
@@ -957,6 +967,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         onValueChangeFinished = { vm.commitAiTune() })
     Text(tr("检索开着时，没有音高的字头、辅音和呼吸声少用检索特征，减少咬字发糊、气声被唱出音调。越小保护越强，0.5 为关闭；检索比例为 0 时不起作用。默认 0.33"),
         fontSize = 12.sp, color = Summary)
+    }
     var dnIn by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiDnIn()) }
     SwitchPreference(checked = dnIn, onCheckedChange = { dnIn = it; vm.setAiDnIn(it) }, title = tr("输入降噪"),
         summary = tr("送进模型前先压掉持续的底噪（风扇、电流声），免得被模型「唱」出来。改用无障碍录音后系统降噪不生效时尤其有用。实验功能，默认关"))
@@ -964,6 +975,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     SwitchPreference(checked = dnOut, onCheckedChange = { dnOut = it; vm.setAiDnOut(it) }, title = tr("输出降噪"),
         summary = tr("对变声后的声音再降一次噪，去掉合成出来的嘶声。可能让声音略发闷。实验功能，默认关"))
     // 导入 .index 时保留多少条检索向量：1 万（默认，与旧版一致）/ 3 万 / 全部（按本机内存自动限制）
+    if (!mv2) {
     var icap by remember(vm.aiResetGen.intValue) { mutableIntStateOf(vm.indexCap()) }
     Text(tr("检索条数上限（导入时）"), Modifier.padding(top = 14.dp), fontSize = 14.sp)
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -981,6 +993,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     Text(tr("越多越像原音色，占内存越多（v2 约每 1 万条 30 MB）；改后需重新导入 .index 才生效。默认 1 万") +
         (if (icap == Int.MAX_VALUE) tr("；「全部」按本机内存自动限制，本机最多约 {0} 条（v2）", capMax / 1000 * 1000) else ""),
         fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+    }
 
     // ③ 推理后端：声码器 / 音高算法；HuBERT NPU 与 NPU 组件仍只在骁龙（npuArch != null）显示
     AdvGroupTitle(tr("推理后端"), tr("声码器、音高和 NPU 加速用什么算，一般保持「自动」"))
@@ -999,6 +1012,8 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         npuLife.lifecycle.addObserver(obs)
         onDispose { npuLife.lifecycle.removeObserver(obs) }
     }
+    if (mv2) Text(tr("声码器、音高算法和 NPU 加速只对 RVC 音色有效，对声纹音色无效"), fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+    else {
     Text(tr("声码器"), Modifier.padding(top = 12.dp), fontSize = 14.sp)
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (listOf(tr("自动"), "ORT", "NEON") + if (npuArch != null || mtkNpu) listOf("NPU") else emptyList()).forEachIndexed { i, t ->
@@ -1028,6 +1043,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         SwitchPreference(checked = hubNpu, onCheckedChange = { hubNpu = it; vm.setAiHubNpu(it); vm.commitAiTune() }, title = tr("HuBERT / 音高用 NPU"),
             summary = tr("内容特征（HuBERT）和音高（RMVPE）交给天玑 NPU（测试中）；首次使用要在手机上生成并编译模型，约 10–40 秒，另占约 1.2 GB 存储；校验不通过或出错会自动改用 CPU"))
     }
+    }
 
     // ④ 实验功能：默认收起（展开状态按 rememberSaveable 保留，不新增设置键）
     var expOpen by rememberSaveable { mutableStateOf(false) }
@@ -1037,13 +1053,14 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     }
     AdvFoldTitle(tr("实验功能"), tr("效果和稳定性还在验证，一般不需要动；调度诊断几项骁龙和天玑的默认不同"), expOpen, expCustom) { expOpen = !expOpen }
     if (expOpen) {
-        SchedDiag(vm)
+        if (!mv2) SchedDiag(vm)
         var rms by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiRms()) }
         Row(Modifier.padding(top = 14.dp)) { Text(tr("响度跟随"), Modifier.weight(1f), fontSize = 14.sp)
             Text(if (rms <= 0.01f) tr("关") else "%.2f".format(rms), color = Summary) }
         Slider(value = rms, onValueChange = { rms = (it * 20).roundToInt() / 20f; vm.setAiRms(rms) }, valueRange = 0f..1f, steps = 19,
             onValueChangeFinished = { vm.commitAiTune() })
         Text(tr("让变声后的音量起伏跟着原声走，轻声说话也轻；越高越贴原声。默认关"), fontSize = 12.sp, color = Summary)
+        if (!mv2) {
         var fmt by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiFormant()) }
         // 滑块按 0.1 取整
         fun setFmt(v: Float) { fmt = ((v * 10).roundToInt() / 10f).coerceIn(-6f, 6f); vm.setAiFormant(fmt) }
@@ -1060,12 +1077,14 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         var pl by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiPhaseLock()) }
         SwitchPreference(checked = pl, onCheckedChange = { pl = it; vm.setAiPhaseLock(it) }, title = tr("相位锁定"),
             summary = tr("让每段合成的声音首尾相位接上，减轻块与块之间的轻微「嗒嗒」声。实验功能，切换会重新加载模型"))
+        }
         // 首句缓冲保护（PR #9，实验，默认关；2.1.4-alpha.5 草稿起排在 NEON 合并计算之前）：只在骁龙显示，非骁龙 shell 也不启用
         if (com.taocrypt.micmask.CpuPin.qualcomm) {
             var fsg by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiFirstSpeechGuard()) }
             SwitchPreference(checked = fsg, onCheckedChange = { fsg = it; vm.setAiFirstSpeechGuard(it) }, title = tr("首句缓冲保护（实验）"),
                 summary = tr("静音后开口的第一句被吞时可以试试：静音时多留一点输出缓冲给第一句。会让开口延迟略增加，最多约一个块长。默认关，即时生效"))
         }
+        if (!mv2) {
         val neonSelected = com.taocrypt.micmask.rvcCanUseNeon(voc)
         var fused by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiFusedNeon()) }
         val status = when {
@@ -1092,6 +1111,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
                 TextButton(tr("清除当前测速配置"), onClick = { vm.calibrateVoice(true) }, enabled = !st.liveBenching && !st.benchTuning && !st.liveOn,
                     modifier = Modifier.weight(1f))
             }
+        }
         }
     }
 
@@ -1325,8 +1345,12 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
                 Slider(value = st.aiSemis.coerceIn(-24f, 24f), onValueChange = { vm.setAiSemis(snapTo(it, 0.1f)) }, valueRange = -24f..24f)
                 if (kotlin.math.abs(st.aiSemis) > 12f) Text(tr("超过 ±12 半音：音高超出模型常见范围，可能失真、发虚"), fontSize = 12.sp, color = MiuixTheme.colorScheme.error)
                 if (semisInput) NumberInputDialog(tr("音高偏移"), tr("半音"), st.aiSemis, -24f, 24f, 0.1f, { semisInput = false }) { vm.setAiSemis(it) }
+                val semisMv2 = remember(st.liveVoice, st.liveVoices) { vm.liveVoiceMv2() }
+                // P3：声纹音色已由 MeanVC2 映射到目标音域，不给男→女预设，这里只是对输出整体移调
+                if (semisMv2) Text(tr("声纹音色由 MeanVC2 自动映射到目标音域，一般保持 0；这里是对输出整体移调（升降调）"),
+                    fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 4.dp))
                 // 一键预设：按「你的声音 → 音色」选，再用滑杆微调
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!semisMv2) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(tr("男声→女声") to 12f, tr("同性别") to 0f, tr("女声→男声") to -12f).forEach { (t, v) ->
                         val on = st.aiSemis == v
                         Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp))
@@ -1338,7 +1362,7 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
                     }
                 }
                 val n = st.aiSemis.roundToInt()
-                if (kotlin.math.abs(st.aiSemis) <= 12f) Text(when {
+                if (!semisMv2 && kotlin.math.abs(st.aiSemis) <= 12f) Text(when {
                     n >= 10 -> tr("适合男声用女声音色。声音偏低沉可 +12，偏尖可回到 +10")
                     n >= 4 -> tr("介于两者之间，适合声线偏中性或想要少年/低沉女声的效果")
                     n > -4 -> tr("音高基本不变，适合与音色同性别。听起来偏闷或偏尖时 ±1~3 微调")
@@ -1431,7 +1455,7 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
             ArrowPreference(title = tr("文件变声"), summary = tr("导入或录制音频整段转换，基于 RVC 合成"), onClick = { open("file") })
             ArrowPreference(title = tr("文字转语音"), summary = tr("输入文字合成语音，基于 GPT-SoVITS 合成"), onClick = { open("tts") })
-            ArrowPreference(title = tr("提取声纹"), summary = tr("录几秒或选一段音频，生成声纹音色，基于 MeanVC2 实时变声（实验）"), onClick = { open("mv2extract") })
+            ArrowPreference(title = tr("提取音色模型"), summary = tr("录几秒或选一段音频提取音色，基于 MeanVC2 合成"), onClick = { open("mv2extract") })
         }
     }
 }
@@ -1577,8 +1601,19 @@ private fun VoiceItem(vm: MainViewModel, st: UiState, v: String, handle: Modifie
                     Text(tr("正在切换 · {0}", st.voiceStage.ifEmpty { tr("准备中…") }), fontSize = 12.sp, color = primary)
                     Spacer(Modifier.height(6.dp))
                     top.yukonga.miuix.kmp.basic.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(end = 8.dp))
-                } else
-                Text("${if (compat) tr("兼容模式 · ") else ""}${if (pinned) tr("已置顶 · ") else ""}${if (sel) tr("使用中 · ") else ""}${if (v in st.voiceCfgs) tr("已配置 · ") else ""}%.1f MB".format(vm.voiceSizeMb(v)), fontSize = 12.sp, color = Summary)
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    // P3：引擎小标签（RVC / MeanVC2），放在副信息行最前
+                    val isMv2 = remember(v, st.liveVoices) { vm.voiceIsMv2(v) }
+                    Box(Modifier.padding(end = 6.dp).clip(RoundedCornerShape(4.dp))
+                        .background(if (isMv2) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f) else MiuixTheme.colorScheme.secondaryContainer)
+                        .padding(horizontal = 5.dp, vertical = 1.dp)) {
+                        Text(if (isMv2) "MeanVC2" else "RVC", fontSize = 10.sp, maxLines = 1,
+                            color = if (isMv2) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSecondaryContainer)
+                    }
+                    // 大小：小于 1 MB 显示 KB（声纹音色 .emb 只有几 KB，以前按 %.1f MB 显示成 0.0 MB）
+                    val size = remember(v, st.liveVoices) { com.taocrypt.micmask.SizeFmt.of(vm.voiceSizeBytes(v)) }
+                    Text("${if (compat) tr("兼容模式 · ") else ""}${if (pinned) tr("已置顶 · ") else ""}${if (sel) tr("使用中 · ") else ""}${if (v in st.voiceCfgs) tr("已配置 · ") else ""}$size", fontSize = 12.sp, color = Summary)
+                }
             }
             Text(if (pinned) tr("取消置顶") else tr("置顶"), Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.togglePinVoice(v) }
                 .padding(horizontal = 6.dp, vertical = 6.dp), fontSize = 13.sp, color = primary)
@@ -2009,6 +2044,9 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
                     enabled = st.sfxBusy.isEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                 TextButton(tr("全部停止"), onClick = { vm.stopPreview(); vm.stopSound() }, enabled = st.sfxPlaying != null || st.sfxPreview != null, modifier = Modifier.weight(1f))
             }
+            // P3：悬浮窗快捷录音，录完作为导入文件处理（音效包 → 「快捷录音」分组；本地音频 → 导入本地音频）
+            QuickRecButton(vm, if (fx) com.taocrypt.micmask.QuickRec.TARGET_SFX else com.taocrypt.micmask.QuickRec.TARGET_LOCAL, Modifier.fillMaxWidth(),
+                enabled = st.sfxBusy.isEmpty(), live = st.liveOn)
             Text(if (fx) tr("音效包为 .mim3 文件：「制作音效包」把手机里的音频打包成 .mim3，「导入音效包」导入别人分享的 .mim3；「添加音效」支持 mp3 等常见音频，可自选分组；每个分组标题右侧「导出音效包」可打包分享。")
                 else tr("支持 mp3、m4a、wav、ogg、flac 等常见音频。"), fontSize = 12.sp, color = Summary)
         }

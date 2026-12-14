@@ -29,6 +29,8 @@
         tools:ignore="ProtectedPermissions" />
     <!-- 系统权限模式下 LiveService 以 mediaPlayback|microphone 启动（其他模式仍只传 mediaPlayback） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- 快捷录音录「其他 App 正在播放的声音」（Android 10+ MediaProjection 音频捕获） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- 输入通道「蓝牙耳机」（phone15）：选择时才申请 BLUETOOTH_CONNECT（API 31+）；旧版系统 startBluetoothSco 需要 BLUETOOTH / MODIFY_AUDIO_SETTINGS -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -157,6 +159,11 @@
             android:name=".LiveFloatService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- 快捷录音悬浮窗（提取音色模型 / 音效包 / 本地音频导入共用）：麦克风或 MediaProjection 录其他 App 的声音 -->
+        <service
+            android:name=".QuickRecService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
         <service
             android:name=".LiveService"
             android:exported="false"

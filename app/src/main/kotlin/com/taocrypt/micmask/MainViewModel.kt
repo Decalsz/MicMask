@@ -378,6 +378,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 传音：接收端注入沿用实时变声的目标应用与录音源
         com.taocrypt.micmask.link.LinkHub.init(ctx)
         com.taocrypt.micmask.link.LinkHub.vcEngineFactory = { linkVcEngine() }
+        // P3 快捷录音：悬浮窗录完交回的文件按调用方处理
+        viewModelScope.launch { QuickRec.result.collect { r -> if (r != null) { QuickRec.result.value = null; onQuickRec(r) } } }
         // 协议修订 2（E8）：已配对设备（电脑）查看 / 切换本机音色（手机开关「允许已配对设备切换本机音色」默认关，关时根本到不了这里）
         com.taocrypt.micmask.link.LinkHub.voiceCtl = linkVoiceCtl()
         // 第 6 轮：节点「降噪跟随本机」；请求方把本机声纹门限交给节点
@@ -1936,7 +1938,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun mvxDeleteEncoder() {
-        if (mvxBusy()) { toast(tr("正在提取声纹，完成后再删")); return }
+        if (mvxBusy()) { toast(tr("正在提取音色模型，完成后再删")); return }
         val mb = MeanVc2Store.speakerSizeMb(ctx)
         MeanVc2Store.deleteSpeaker(ctx)
         L.i("提取声纹：已删除说话人编码器（${mb}MB）")
@@ -1945,7 +1947,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun mvxCancelJob() { mvxCancel = true; mvxStopRec = true }
     /** 能不能开始提取；不能时返回原因（给用户看） */
     private fun mvxBlocked(): String? = when {
-        mvxLive() -> tr("正在实时变声，请先停止变声再提取声纹")
+        mvxLive() -> tr("正在实时变声，请先停止变声再提取音色模型")
         mvcBusy() -> tr("MeanVC2 测速进行中，请等它结束")
         mvxBusy() -> tr("正在处理，请稍候")
         !mvxEncoderReady() -> tr("还没下载说话人编码器")
@@ -1970,7 +1972,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 用户最少录满 [MeanVc2Speaker.REC_MIN_S] 秒后可以停 */
     fun mvxStopRecord() { if (mvxRecMs.value >= MeanVc2Speaker.REC_MIN_S * 1000) mvxStopRec = true }
     /** 选音频文件（SAF）：wav 自己解，m4a / mp3 等走 MediaExtractor + MediaCodec，转 16 kHz 单声道后提取 */
-    fun mvxPickFile(uri: Uri) {
+    fun mvxPickFile(uri: Uri, srcName: String? = null) {
         mvxBlocked()?.let { mvxMsg.value = it; return }
         mvxStopRec = false; mvxCancel = false; mvxMsg.value = null; mvxResult.value = null
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
@@ -1980,7 +1982,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val d = AudioIo.decodeTo16k(ctx, uri, maxSec = 60)
                 L.i("提取声纹：解码 ${d.sourceName} 原采样率 ${d.originRate} → 16k ${d.samples.size * 1000L / MeanVc2Speaker.SR}ms")
                 if (mvxCancel) throw java.util.concurrent.CancellationException()
-                mvxProcess(d.samples, d.sourceName)
+                mvxProcess(d.samples, srcName ?: d.sourceName)
             } catch (t: Throwable) { mvxFail(t) } finally { mvxStage.value = null }
         }
     }
@@ -1998,21 +2000,95 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val wav = if (tr0.wav.size > MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) tr0.wav.copyOf(MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) else tr0.wav
-        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取声纹"))
+        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取音色模型"))
         val f = MeanVc2Store.speakerFile(ctx) ?: throw IllegalStateException(tr("还没下载说话人编码器"))
         mvxStage.value = tr("加载说话人编码器…")
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
         val emb = MeanVc2Speaker.load(f, threads).use { enc ->
             L.i("提取声纹：编码器已加载 ${enc.loadMs}ms（线程 $threads）")
             if (mvxCancel) throw java.util.concurrent.CancellationException()
-            mvxStage.value = tr("正在提取声纹…")
+            mvxStage.value = tr("正在提取音色模型…")
             val t0 = System.nanoTime()
             enc.embed(wav).also { L.i("提取声纹：编码 ${wav.size * 1000L / MeanVc2Speaker.SR}ms 音频用时 ${(System.nanoTime() - t0) / 1_000_000}ms，模长 ${"%.3f".format(kotlin.math.sqrt(it.sumOf { v -> v.toDouble() * v }))}") }
         }
         L.i("提取声纹：编码器已释放")
         mvxResult.value = Mv2Extracted(emb, tr0.voicedMs, wav.size * 1000 / MeanVc2Speaker.SR, src)
     }
-    fun mvxDiscard() { mvxResult.value = null; mvxMsg.value = null }
+    /** 快捷录音（悬浮窗）交回：提取音色模型 / 音效包添加到「快捷录音」分组 / 导入本地音频 */
+    private fun onQuickRec(r: QuickRec.Result) {
+        val u = Uri.fromFile(r.file)
+        L.i("快捷录音：处理 ${r.target} ${r.file.name} ${r.ms}ms 来源 ${if (r.src == 1) "其他 App 的声音" else "麦克风"}")
+        when (r.target) {
+            QuickRec.TARGET_MV2 -> mvxPickFile(u, tr("悬浮窗录音"))
+            QuickRec.TARGET_SFX -> importToGroup(listOf(u), tr("快捷录音"))
+            QuickRec.TARGET_LOCAL -> importSounds(listOf(u), fx = false)
+            else -> L.w("快捷录音：未知调用方 ${r.target}")
+        }
+    }
+    fun mvxDiscard() { mvxPreviewStop(); mvxResult.value = null; mvxMsg.value = null }
+    // ---- P3 试听：内置男声前约 6 s + 0.5 s 静音，用刚提取的声纹在 App 进程非实时转换一遍再播放
+    /** 试听状态：0 空闲，1 生成中（含下载 MeanVC2 模型），2 播放中 */
+    val mvxPreview = kotlinx.coroutines.flow.MutableStateFlow(0)
+    @Volatile private var mvxPrevFor: Mv2Extracted? = null
+    private fun mvxPrevFile() = File(ctx.cacheDir, "meanvc2-preview.wav")
+    fun mvxPreviewStop() {
+        VoicePreviewPlayer.stop()
+        if (mvxPreview.value == 2) mvxPreview.value = 0
+    }
+    fun mvxPreviewToggle() {
+        when (mvxPreview.value) {
+            1 -> return
+            2 -> { mvxPreviewStop(); return }
+        }
+        val r = mvxResult.value ?: return
+        if (mvxLive()) { mvxMsg.value = tr("正在实时变声，试听会抢 CPU，请先停止变声"); return }
+        if (mvcBusy() || mvxBusy()) { mvxMsg.value = tr("正在处理，请稍候"); return }
+        mvxPreview.value = 1; mvxMsg.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val f = mvxPrevFile()
+                if (mvxPrevFor !== r || !f.isFile) {
+                    if (!MeanVc2Store.ready(ctx)) {
+                        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"))
+                        try {
+                            mvxStage.value = tr("准备下载…")
+                            MeanVc2Store.download(ctx, mvxRepos()) { p, fl ->
+                                mvxStage.value = tr("下载 MeanVC2 模型 {0}%", (p * 100).toInt()); com.taocrypt.micmask.repo.DownloadService.progress(ctx, p, fl)
+                            }
+                        } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx); mvxStage.value = null }
+                    }
+                    mvxStage.value = tr("正在生成试听…")
+                    val sr = MeanVc2Stream.SR
+                    val src0 = MeanVc2Bench.source(ctx)
+                    val src = src0.copyOf(minOf(src0.size, sr * 6)) + FloatArray(sr / 2)
+                    val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                    val t0 = System.nanoTime()
+                    val out = java.io.ByteArrayOutputStream(src.size * 2)
+                    MeanVc2Stream.load(MeanVc2Store.dir(ctx), threads).use { s ->
+                        s.setTarget(r.emb)
+                        var i = 0
+                        while (i < src.size) {
+                            if (mvxLive()) throw IllegalStateException(tr("正在实时变声，试听会抢 CPU，请先停止变声"))
+                            val n = minOf(MeanVc2Stream.CHUNK, src.size - i)
+                            for (v in s.process(src.copyOfRange(i, i + n))) { val x = (v.coerceIn(-1f, 1f) * 32767).toInt(); out.write(x and 0xff); out.write((x shr 8) and 0xff) }
+                            i += n
+                        }
+                    }
+                    MeanVc2Bench.writeWav(f, out.toByteArray())
+                    mvxPrevFor = r
+                    L.i("提取声纹：试听已生成 ${out.size() / 2 * 1000L / sr}ms，用时 ${(System.nanoTime() - t0) / 1_000_000}ms（$threads 线程）")
+                }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    if (mvxResult.value !== r) { mvxPreview.value = 0; return@withContext }
+                    VoicePreviewPlayer.play(f, onEnd = { mvxPreview.value = 0 }, onError = { e -> mvxPreview.value = 0; mvxMsg.value = tr("试听播放失败：{0}", e) })
+                    mvxPreview.value = 2
+                }
+            } catch (t: Throwable) {
+                L.e("提取声纹：试听失败", t)
+                mvxPreview.value = 0; mvxMsg.value = tr("试听失败：{0}", t.message ?: t.javaClass.simpleName) + dlNetNote(t)
+            } finally { mvxStage.value = null; if (mvxPreview.value == 1) mvxPreview.value = 0 }
+        }
+    }
     /** 存成声纹音色 <音色>_mv2.emb（与测试声纹同格式），显示名 = [name]；返回是否成功 */
     fun mvxSave(name: String): Boolean {
         val r = mvxResult.value ?: return false
@@ -2030,7 +2106,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ModelStore.setVoiceAlias(ctx, v, nm)
         L.i("提取声纹：已保存声纹音色 $v（显示名「$nm」，有效语音 ${r.voicedMs}ms，来源 ${r.src}）")
         refreshVoices()
-        mvxResult.value = null
+        mvxPreviewStop(); mvxResult.value = null
         mvxMsg.value = tr("已保存为音色「{0}」，在变声页的音色列表里选它即可用 MeanVC2 实时变声", nm)
         return true
     }
@@ -2184,6 +2260,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         L.i("检索条数上限 → ${if (n == Int.MAX_VALUE) "全部（本机最多约 ${IndexConvert.maxKeepV2()} 条 v2）" else "$n"}，重新导入 .index 后生效")
     }
     fun indexCapMaxV2(): Int = IndexConvert.maxKeepV2()
+    /** 当前音色是 MeanVC2 声纹音色（P3：界面据此隐藏只对 RVC 有效的项） */
+    fun liveVoiceMv2(): Boolean = ModelStore.currentVoice(ctx)?.let { ModelStore.isMv2(ctx, it) } == true
     fun voiceHasIndex(): Boolean = ModelStore.currentVoice(ctx)?.let { ModelStore.hasIndex(ctx, it) } == true
     /** AI 实时高级参数；运行中会推给注入进程（档位/线程变了会重载模型，约停顿 1~3 秒） */
     fun setAiTune(tier: Int = _state.value.aiTier, gate: Float = _state.value.aiGate, feat: Int = _state.value.aiFeatTh, syn: Int = _state.value.aiSynTh) {
@@ -3375,6 +3453,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 只有兼容模式模型（w-okada 原版 ONNX，整段推理、比流式版慢很多） */
     fun isCompatVoice(v: String): Boolean = ModelStore.isCompatOnly(ctx, v)
     fun voiceSizeMb(v: String): Float = ModelStore.voiceSize(ctx, v) / 1048576f
+    fun voiceSizeBytes(v: String): Long = ModelStore.voiceSize(ctx, v)
+    fun voiceIsMv2(v: String): Boolean = ModelStore.isMv2(ctx, v)
 
     fun renameVoice(v: String, alias: String) {
         ModelStore.setVoiceAlias(ctx, v, alias)
@@ -3584,6 +3664,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val oldCfg = vcfgCurrent()
         val oldActive = prefs.getString(VoiceCfg.KEY_ACTIVE, null)
         val cfgLoaded = vcfgSwitch(old, v, hot)
+        // P3 变调按引擎分开：RVC ↔ 声纹 切换且目标音色没有独立配置时，存当前值、恢复目标引擎上次的值（声纹默认 0）
+        VoiceCfg.semisSwitch(ModelStore.isMv2(ctx, old), ModelStore.isMv2(ctx, v), cfgLoaded == true, prefs.getFloat("ai_semis", 0f)) { k ->
+            if (prefs.contains(k)) prefs.getFloat(k, 0f) else null
+        }?.let { sw ->
+            prefs.edit().putFloat(sw.saveKey, sw.save).apply()
+            L.i("音高偏移按引擎分开：${sw.saveKey} 存 ${sw.save}，切到 ${if (ModelStore.isMv2(ctx, v)) "声纹" else "RVC"} 音色恢复 ${sw.restore}")
+            setAiSemis(sw.restore)
+        }
         if (!hot) {
             refreshVoices()
             if (cfgLoaded != null) { vcfgPushLive(); commitAiTune(); _state.value = _state.value.copy(toast = vcfgToast(cfgLoaded)) }
@@ -3693,7 +3781,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** AI 模式的音高偏移（男声转女声音色一般 +10~+12） */
     fun setAiSemis(v: Float) {
-        prefs.edit().putFloat("ai_semis", v).apply(); vcfgTouch()
+        val mv2 = ModelStore.currentVoice(ctx)?.let { ModelStore.isMv2(ctx, it) } == true
+        prefs.edit().putFloat("ai_semis", v).putFloat(VoiceCfg.semisKey(mv2), v).apply(); vcfgTouch()
         if (_state.value.liveMode == 0) setLiveSemis(v) else _state.value = _state.value.copy()
         _state.value = _state.value.copy(aiSemis = v)
     }

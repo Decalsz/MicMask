@@ -1369,7 +1369,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         mv2?.takeIf { it.loaded }?.let { m ->
             val o = checkNotNull(io) { "没有音频接口" }
             running = true; startT = System.nanoTime()
-            m.start(o) { gateDb }
+            m.start(o, { gateDb }, { semis })
             return
         }
         if (temporaryTier) load({})
@@ -1549,7 +1549,20 @@ class LiveRvc(private val open0: (String) -> Any?) {
      * 返回 null = 已换上；"" = 被新的切换取代，什么都不用做；其他 = 不能热切换的原因，调用方退回「停下重载」。
      */
     fun hotSwap(onLog: (String) -> Unit, onLive: () -> Unit, stale: () -> Boolean): String? {
-        if (mv2 != null || mv2Voice) return "MeanVC2 声纹音色不支持热切换"
+        // P3：声纹 → 声纹 只换目标声纹（推理线程里 setTarget，补喂防断流）；RVC ↔ 声纹 引擎不同，走冷启动
+        val m = mv2
+        if (m != null || mv2Voice) {
+            if (m == null || !m.loaded) return "RVC → MeanVC2 声纹音色需要换引擎，停下重载"
+            val f = open0(MeanVc2Stream.SHELL_EMB) as? File ?: return "MeanVC2 声纹 → RVC 音色需要换引擎，停下重载"
+            if (!running) return "推理没在运行"
+            if (stale()) return ""
+            onLog("切换声纹音色 …")
+            val t0 = System.nanoTime()
+            m.swap(f)
+            L.i("live 热切换：声纹音色已换上，用时 ${(System.nanoTime() - t0) / 1_000_000}ms")
+            onLive()
+            return null
+        }
         if (!running || netG == null || hubert == null || f0 == null) return "推理没在运行"
         val deadline = System.nanoTime() + 8_000_000_000L
         while (true) {

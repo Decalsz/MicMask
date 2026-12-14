@@ -26,7 +26,7 @@ object MeanVc2Bench {
 
     fun outFile(ctx: Context) = File(ctx.cacheDir, "meanvc2-bench.wav")
 
-    private fun source(ctx: Context): FloatArray {
+    internal fun source(ctx: Context): FloatArray {
         val b = ctx.assets.open("meanvc2/src_male16.pcm").use { it.readBytes() }
         return FloatArray(b.size / 2) { i -> ((b[2 * i].toInt() and 0xff) or (b[2 * i + 1].toInt() shl 8)).toShort() / 32768f }
     }
@@ -133,7 +133,7 @@ object MeanVc2Bench {
             seconds, best.threads, f0(pct(per, .5)), f0(pct(per, .95)), over, f0(firstOutMs), f0(e2e), underruns, f0(loadPct))
     }
 
-    private fun writeWav(f: File, pcm: ByteArray) {
+    internal fun writeWav(f: File, pcm: ByteArray) {
         val sr = MeanVc2Stream.SR
         val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         h.put("RIFF".toByteArray()); h.putInt(36 + pcm.size); h.put("WAVEfmt ".toByteArray()); h.putInt(16)
