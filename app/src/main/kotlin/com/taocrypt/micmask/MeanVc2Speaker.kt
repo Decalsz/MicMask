@@ -21,7 +21,7 @@ import java.nio.FloatBuffer
  * 输入输出（meanvc2/manifest.json 与 export_speaker.py）：输入 `wav` [1, 样本数]，16 kHz 单声道 float（-1..1），长度可变；
  * 输出 `embedding` [1, 256]。整段波形的 layer-norm（s3prl normalize=True）已写进图里，所以不需要另算 fbank / 特征，也不需要归一化幅度；
  * 输出是原始声纹（不做 L2 归一化），直接交给 gtm / DiT 的 spks（上游 stream_vc.py set_target：vc_spk_emb = speaker(wav)，
- * 随包的测试声纹 emb_female.txt 模长约 2.18，也说明不归一化）。
+ * 早期随包的测试声纹 emb_female.txt（已随 MeanVC2 测速删除）模长约 2.18，也说明不归一化）。
  * 预处理逐行对应上游 make_check_fixture.py load()：读成 float、多声道取平均、重采样到 16 kHz，此外不做任何处理；
  * 首尾静音裁剪是 MicMask 加的（[trim]），只去掉无声部分，不改动有声段的波形。
  * 上游 Dart（lib/src/speaker.dart SpeakerEncoder.embed）同样只是把 Float32List 包成 [1, n] 喂 `wav`、取 `embedding`。

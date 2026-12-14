@@ -62,6 +62,8 @@ internal fun Mv2ExtractPage(vm: MainViewModel, st: UiState) {
     val encReady = remember(stage, msg) { vm.mvxEncoderReady() }
     var ask by remember { mutableStateOf(!vm.mvxConsented() || !vm.mvxEncoderReady()) }
     var delAsk by remember { mutableStateOf(false) }
+    var mdlDelAsk by remember { mutableStateOf(false) }
+    var mdlTick by remember { mutableStateOf(0) }
     val live = st.liveOn
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.mvxRecord() else vm.toast(tr("没有麦克风权限，无法录音"))
@@ -153,6 +155,23 @@ internal fun Mv2ExtractPage(vm: MainViewModel, st: UiState) {
                 }
             }
         }
+        // MeanVC2 实时套装（约 70 MB）：下载 / 删除（带二次确认）。原在「设置 → 实验：MeanVC2 测速」，测速删除后挪到这里
+        val prevNow by vm.mvxPreview.collectAsStateWithLifecycle()
+        val mdlReady = remember(stage, msg, prevNow, mdlTick) { vm.mv2ModelReady() }
+        val mdlSize = remember(stage, msg, prevNow, mdlTick) { com.taocrypt.micmask.SizeFmt.of(vm.mv2ModelBytes()) }
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 12.dp)) {
+            Column(Modifier.padding(16.dp)) {
+                Text(tr("MeanVC2 模型"), fontWeight = FontWeight.Medium)
+                Text(if (mdlReady) tr("已下载（{0}），MeanVC2 音色实时变声和试听都用它", mdlSize) else tr("未下载：用 MeanVC2 音色实时变声或试听前需要从已添加的模型仓库下载"),
+                    fontSize = 12.sp, color = Dim, modifier = Modifier.padding(top = 4.dp))
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (!mdlReady && !busy) Text(tr("下载 MeanVC2 模型"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.mv2ModelDownload() }.padding(vertical = 4.dp),
+                        fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+                    if (mdlReady && !busy && prevNow != 1) Text(tr("删除 MeanVC2 模型（{0}）", mdlSize), Modifier.clip(RoundedCornerShape(6.dp)).clickable { mdlDelAsk = true }.padding(vertical = 4.dp),
+                        fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+                }
+            }
+        }
     }
     if (ask && !busy) Mv2EncoderDialog(vm, encReady, onDismiss = { ask = false })
     // P3：删除编码器二次确认（再提取要重新下载约 369 MB）
@@ -161,6 +180,16 @@ internal fun Mv2ExtractPage(vm: MainViewModel, st: UiState) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(tr("取消"), onClick = { delAsk = false }, modifier = Modifier.weight(1f))
             TextButton(tr("删除"), onClick = { delAsk = false; vm.mvxDeleteEncoder(); vm.mvxDiscard() }, modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.textButtonColorsPrimary())
+        }
+    }
+    // MeanVC2 模型删除二次确认（删后 MeanVC2 音色实时变声 / 试听要重新下载）
+    if (mdlDelAsk) WindowDialog(show = true, title = tr("删除 MeanVC2 模型？"),
+        summary = tr("删除后，用 MeanVC2 音色实时变声或试听前需要在本页重新下载（约 {0}）。已保存的音色不受影响。", com.taocrypt.micmask.SizeFmt.of(vm.mv2ModelBytes())),
+        onDismissRequest = { mdlDelAsk = false }) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(tr("取消"), onClick = { mdlDelAsk = false }, modifier = Modifier.weight(1f))
+            TextButton(tr("删除"), onClick = { mdlDelAsk = false; vm.mv2ModelDelete(); mdlTick++ }, modifier = Modifier.weight(1f),
                 colors = ButtonDefaults.textButtonColorsPrimary())
         }
     }
@@ -183,7 +212,7 @@ private fun Mv2EncoderDialog(vm: MainViewModel, have: Boolean, onDismiss: () -> 
     }
     WindowDialog(show = true, title = tr("提取音色模型需要说话人编码器"), onDismissRequest = onDismiss) {
         Column {
-            Text(tr("需要从已添加的模型仓库下载说话人编码器：{0}。下载后校验完整性，只存在本机，只在提取时加载、提取完立即释放，可随时在本页或「高级 → 实验：MeanVC2 测速」里删除。", size ?: ""), fontSize = 14.sp)
+            Text(tr("需要从已添加的模型仓库下载说话人编码器：{0}。下载后校验完整性，只存在本机，只在提取时加载、提取完立即释放，可随时在本页删除。", size ?: ""), fontSize = 14.sp)
             Spacer(Modifier.height(8.dp))
             Text(tr("许可与署名：该编码器以 CC BY-SA 3.0（知识共享 署名—相同方式共享 3.0 未本地化版本）发布，与 MicMask 其余部分的许可不同。它是 Microsoft 在 microsoft/UniSpeech 发布的 WavLM-Large + ECAPA-TDNN 说话人验证模型（wavlm_large_finetune.pth；WavLM-Large © Microsoft Corporation，MIT；WavLM 模型代码来自 s3prl，Apache-2.0；ECAPA-TDNN 代码来自 ASLP-lab/MeanVC2），由 kiarina 在 MeanVC2-ONNX 中导出为 ONNX 并做 int8 量化（已修改），修改后的文件同样以 CC BY-SA 3.0 发布。原作者不为本应用背书。许可全文：https://creativecommons.org/licenses/by-sa/3.0/"),
                 fontSize = 12.sp, color = Dim)

@@ -35,8 +35,11 @@ object MeanVc2Store {
         return MeanVc2Stream.FILES.values.all { f -> File(dir(ctx), f).let { it.isFile && it.length() == m.optLong(f, -1) } }
     }
 
+    /** 实时套装占用（字节），不含说话人编码器 */
+    fun sizeBytes(ctx: Context): Long = MeanVc2Stream.FILES.values.sumOf { File(dir(ctx), it).takeIf { f -> f.isFile }?.length() ?: 0L }
+
     /** 实时套装占用（MB），不含说话人编码器 */
-    fun sizeMb(ctx: Context): Long = MeanVc2Stream.FILES.values.sumOf { File(dir(ctx), it).takeIf { f -> f.isFile }?.length() ?: 0L } shr 20
+    fun sizeMb(ctx: Context): Long = sizeBytes(ctx) shr 20
 
     /** 删除实时套装（说话人编码器另由 [deleteSpeaker] 删） */
     fun delete(ctx: Context) {
