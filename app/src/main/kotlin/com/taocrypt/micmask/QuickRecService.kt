@@ -102,7 +102,9 @@ import kotlin.math.abs
  *  - 麦克风：App 进程 AudioRecord（MIC），48 kHz 单声道 16 bit；
  *  - 其他 App 正在播放的声音（Android 10+）：MediaProjection + AudioPlaybackCaptureConfiguration（媒体 / 游戏 / 未知用途），
  *    需要用户同意「屏幕录制」授权（只取声音，不录画面）。对禁止捕获的 App（allowAudioPlaybackCapture=false / setAllowedCapturePolicy、
- *    通话等非 MEDIA/GAME/UNKNOWN 用途；实测抖音即如此）录到的是全 0，连续 3 秒静音悬浮窗用 error 色提示，录完全是静音时不交回。
+ *    通话等非 MEDIA/GAME/UNKNOWN 用途；实测抖音即如此）录到的是全 0，连续 3 秒静音悬浮窗用 error 色提示并给出「改用麦克风」按钮，
+ *    录完全是静音时不交回（「完成」隐藏，只留「重录」与「改用麦克风」）。点「改用麦克风」[switchToMic]：丢弃本段、释放 MediaProjection、
+ *    录音源切到麦克风、回到待录状态（不自动开始）。
  *    开始 / 停止时把正在播放的音频（usage / contentType / 捕获策略）写日志。按双声道录、混成单声道写盘。Android 9 及以下只有麦克风。
  * 前台服务类型：麦克风 = microphone，系统声音 = mediaProjection（Android 14 起拿 MediaProjection 前必须已是该类型的前台服务）。
  * 悬浮窗权限沿用 [FloatingPlayService.canDraw]（OverlayPerm 三路判断）。
@@ -150,9 +152,12 @@ class QuickRecService : Service() {
     /** 提示行用警示色（静音 / 太短 / 启动失败） */
     private var hintWarn by mutableStateOf(false)
     private var doneOk by mutableStateOf(false)
+    /** 录其他 App 录到静音（录音中连续 3 秒 / 停止后整段峰值 0）：显示「改用麦克风」按钮 */
+    private var canSwitch by mutableStateOf(false)
 
     private var target = ""
-    private var src = 0
+    /** 0 麦克风 / 1 其他 App 的声音；Compose 状态（标题行跟着变），只在主线程改 */
+    private var src by mutableIntStateOf(0)
     private var projection: MediaProjection? = null
     @Volatile private var recording = false
     @Volatile private var recMs = 0L
@@ -219,7 +224,7 @@ class QuickRecService : Service() {
 
     private fun addWindow() {
         val w = getSystemService(Context.WINDOW_SERVICE) as WindowManager; wm = w
-        phase = 0; timeText = "00:00"; hintText = tr("点「开始」录音"); hintWarn = false; doneOk = false
+        phase = 0; timeText = "00:00"; hintText = tr("点「开始」录音"); hintWarn = false; doneOk = false; canSwitch = false
         val p = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT).apply {
@@ -293,14 +298,20 @@ class QuickRecService : Service() {
                         style = MiuixTheme.textStyles.main.copy(fontFeatureSettings = "tnum"))
                     Text(hintText, Modifier.fillMaxWidth().padding(top = 2.dp), fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center,
                         color = if (hintWarn) cs.error else summary)
-                    Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // 录其他 App 录到静音：提示行下方给次级按钮「改用麦克风」
+                    if (canSwitch && src == 1) {
+                        PanelBtn(Icons.Outlined.Mic, tr("改用麦克风"), false, true, Modifier.fillMaxWidth().padding(top = 8.dp)) { switchToMic() }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = if (canSwitch && src == 1) 8.dp else 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val recPrimary = phase != 2 || !doneOk
                         when (phase) {
                             1 -> PanelBtn(Icons.Outlined.Stop, tr("停止"), true, true, Modifier.weight(1f)) { stopRec() }
                             2 -> PanelBtn(Icons.Outlined.Refresh, tr("重录"), recPrimary, true, Modifier.weight(1f)) { startRec() }
                             else -> PanelBtn(Icons.Outlined.Mic, tr("开始"), true, true, Modifier.weight(1f)) { startRec() }
                         }
-                        PanelBtn(Icons.Outlined.Check, tr("完成"), phase == 2 && doneOk, doneOk && phase != 1, Modifier.weight(1f)) { finish() }
+                        // 停止后录其他 App 全是静音：不给「完成」，只留「重录」和上面的「改用麦克风」
+                        if (!(phase == 2 && canSwitch && src == 1))
+                            PanelBtn(Icons.Outlined.Check, tr("完成"), phase == 2 && doneOk, doneOk && phase != 1, Modifier.weight(1f)) { finish() }
                     }
                 }
             }
@@ -393,7 +404,7 @@ class QuickRecService : Service() {
         out = f; recMs = 0; peak = 0; silentMs = 0; silentLogged = false; recording = true
         val ch = recCh
         playingAtStart = if (src == 1) playingDesc() else ""
-        phase = 1; doneOk = false; timeText = "00:00"; hintWarn = false
+        phase = 1; doneOk = false; canSwitch = false; timeText = "00:00"; hintWarn = false
         hintText = if (src == 1) tr("正在录其他 App 的声音…") else tr("正在录麦克风…")
         th = Thread({
             var bytes = 0L
@@ -448,10 +459,10 @@ class QuickRecService : Service() {
         timeText = "%02d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
         // 连续 3 秒全是静音（每 20 ms 一块，峰值都 < 4）→ 提示行用 error 色
         if (src == 1 && silentMs >= 3000) {
-            hintText = tr("没有录到声音：对方 App 可能禁止录制（抖音等），可改用麦克风"); hintWarn = true
+            hintText = tr("没有录到声音：抖音等 App 禁止录制，可切换到麦克风录音"); hintWarn = true; canSwitch = true
             if (!silentLogged) { silentLogged = true; L.w("快捷录音：已连续 ${silentMs}ms 静音，此刻正在播放：${playingDesc()}") }
         }
-        else if (src == 1) { hintText = tr("正在录其他 App 的声音…"); hintWarn = false }
+        else if (src == 1) { hintText = tr("正在录其他 App 的声音…"); hintWarn = false; canSwitch = false }
         h.postDelayed({ tick() }, 200)
     }
 
@@ -460,17 +471,41 @@ class QuickRecService : Service() {
         recording = false
         runCatching { th?.join(1500) }; th = null
         val ok = recMs >= MIN_MS
-        phase = 2; doneOk = ok
+        // 录其他 App 整段静音（峰值 < 4，实测禁止捕获时是 0）：不能完成，给「改用麦克风」
+        val silentAll = src == 1 && peak < 4
+        phase = 2; doneOk = ok && !silentAll; canSwitch = silentAll
         val s = recMs / 1000
         timeText = "%02d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
         hintWarn = !ok || peak < 4
         hintText = when {
             !ok -> tr("太短了，至少录 1 秒")
+            silentAll -> tr("没有录到声音：抖音等 App 禁止录制，可切换到麦克风录音")
             peak < 4 -> tr("录到的全是静音：正在播放的 App 可能禁止录制它的声音，重录或改用麦克风")
             else -> tr("已录 {0} 秒，点「完成」回到 MicMask", s)
         }
         if (src == 1) L.i("快捷录音：停止 ${recMs}ms 峰值 $peak（${recCh} 声道）；开始时正在播放：$playingAtStart；停止时正在播放：${playingDesc()}")
         else L.i("快捷录音：停止 ${recMs}ms 峰值 $peak")
+    }
+
+    /**
+     * 「改用麦克风」：停止并丢弃当前这段（删临时 WAV，不交回）、释放 MediaProjection、录音源切到麦克风、前台服务类型改为只有 microphone，
+     * 悬浮窗回到「开始」待录状态。不自动开始录音。（调用方没有「偏好录音源」pref，每次在选择框里选，这里只改本服务的录音源。）
+     */
+    private fun switchToMic() {
+        if (src != 1) return
+        val reasonMs = if (recording) silentMs else recMs
+        if (recording) { recording = false; runCatching { th?.join(1500) }; th = null }
+        out?.delete(); out = null
+        L.i("快捷录音：用户切换到麦克风（原因 静音 ${reasonMs}ms）")
+        // 先清掉 projection 再 stop：onStop 回调里 recording 已为 false，不会再走 stopRec
+        val pj = projection; projection = null
+        runCatching { pj?.stop() }.onFailure { L.w("快捷录音：释放 MediaProjection 失败 ${it.message}") }
+        src = 0
+        // 重新 startForeground：类型只留 microphone，通知文案换成麦克风
+        runCatching { startFg() }.onFailure { L.w("快捷录音：切到麦克风后更新前台服务失败 ${it.message}") }
+        recMs = 0; peak = 0; silentMs = 0; silentLogged = false; playingAtStart = ""
+        phase = 0; timeText = "00:00"; doneOk = false; canSwitch = false
+        hintText = tr("已切换到麦克风，点开始录音"); hintWarn = false
     }
 
     private fun finish() {
