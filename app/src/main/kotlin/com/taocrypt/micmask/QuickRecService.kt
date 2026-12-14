@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -100,8 +101,9 @@ import kotlin.math.abs
  * 录音源：
  *  - 麦克风：App 进程 AudioRecord（MIC），48 kHz 单声道 16 bit；
  *  - 其他 App 正在播放的声音（Android 10+）：MediaProjection + AudioPlaybackCaptureConfiguration（媒体 / 游戏 / 未知用途），
- *    需要用户同意「屏幕录制」授权（只取声音，不录画面）。对禁止捕获的 App（allowAudioPlaybackCapture=false、通话等）录到的是全 0，
- *    悬浮窗会提示，录完全是静音时不交回。Android 9 及以下只有麦克风。
+ *    需要用户同意「屏幕录制」授权（只取声音，不录画面）。对禁止捕获的 App（allowAudioPlaybackCapture=false / setAllowedCapturePolicy、
+ *    通话等非 MEDIA/GAME/UNKNOWN 用途；实测抖音即如此）录到的是全 0，连续 3 秒静音悬浮窗用 error 色提示，录完全是静音时不交回。
+ *    开始 / 停止时把正在播放的音频（usage / contentType / 捕获策略）写日志。按双声道录、混成单声道写盘。Android 9 及以下只有麦克风。
  * 前台服务类型：麦克风 = microphone，系统声音 = mediaProjection（Android 14 起拿 MediaProjection 前必须已是该类型的前台服务）。
  * 悬浮窗权限沿用 [FloatingPlayService.canDraw]（OverlayPerm 三路判断）。
  *
@@ -156,6 +158,12 @@ class QuickRecService : Service() {
     @Volatile private var recMs = 0L
     @Volatile private var peak = 0
     @Volatile private var silentMs = 0L
+    /** 本次录音的声道数（系统声音录双声道再混成单声道写盘；麦克风单声道） */
+    private var recCh = 1
+    /** 开始录音时正在播放的音频（usage / contentType / 捕获策略），停止时连同峰值写日志，定位「录到全零」 */
+    private var playingAtStart = ""
+    /** 连续静音提示已写过日志（每次录音只写一次） */
+    private var silentLogged = false
     private var th: Thread? = null
     private var out: File? = null
 
@@ -321,10 +329,16 @@ class QuickRecService : Service() {
         }
     }
 
+    /**
+     * 录系统声音（MediaProjection）：只能匹配 USAGE_MEDIA / GAME / UNKNOWN —— 系统对 AudioPlaybackCapture 只放行这三种 usage，
+     * 其他 usage（通话、闹钟、通知、导航、助手等）即使 addMatchingUsage 也不会被捕获（并且部分系统版本直接抛 IllegalArgumentException），所以不扩。
+     * 声道：系统声音按双声道录（与 scrcpy 等主流实现一致，避免个别 ROM 的 submix 单声道兼容问题），读出后混成单声道写盘；失败再回退单声道。
+     */
     @SuppressLint("MissingPermission")
-    private fun buildRecord(): AudioRecord {
-        val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SR).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
-        val min = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(SR / 5)
+    private fun buildRecord(ch: Int): AudioRecord {
+        val mask = if (ch == 2) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+        val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SR).setChannelMask(mask).build()
+        val min = AudioRecord.getMinBufferSize(SR, mask, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(SR / 5 * ch)
         val b = AudioRecord.Builder().setAudioFormat(fmt).setBufferSizeInBytes(min * 2)
         val pj = projection
         if (src == 1 && pj != null && Build.VERSION.SDK_INT >= 29) {
@@ -334,13 +348,51 @@ class QuickRecService : Service() {
         return b.build()
     }
 
+    /** 系统声音：先试双声道，建不出来 / 未初始化再退单声道；麦克风直接单声道 */
+    private fun openRecord(): AudioRecord {
+        if (src == 1) {
+            val st = runCatching { buildRecord(2) }.onFailure { L.w("快捷录音：双声道 AudioRecord 创建失败（${it.message}），改单声道") }.getOrNull()
+            if (st != null && st.state == AudioRecord.STATE_INITIALIZED) { recCh = 2; return st }
+            st?.release()
+        }
+        recCh = 1
+        return buildRecord(1)
+    }
+
+    /** 当前正在播放的音频：usage / contentType / 捕获策略（非系统 App 拿到的是匿名化副本，没有包名，但属性还在） */
+    private fun playingDesc(): String = runCatching {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val l = am.activePlaybackConfigurations
+        if (l.isEmpty()) "无" else l.joinToString("; ") { c ->
+            val a = c.audioAttributes
+            val cap = if (Build.VERSION.SDK_INT >= 29) when (a.allowedCapturePolicy) {
+                AudioAttributes.ALLOW_CAPTURE_BY_ALL -> "允许捕获"
+                AudioAttributes.ALLOW_CAPTURE_BY_SYSTEM -> "仅系统可捕获"
+                AudioAttributes.ALLOW_CAPTURE_BY_NONE -> "禁止捕获"
+                else -> "捕获策略${a.allowedCapturePolicy}"
+            } else "-"
+            "usage=${usageName(a.usage)} content=${a.contentType} $cap"
+        }
+    }.getOrElse { "读取失败：${it.message}" }
+
+    private fun usageName(u: Int): String = when (u) {
+        AudioAttributes.USAGE_UNKNOWN -> "UNKNOWN"; AudioAttributes.USAGE_MEDIA -> "MEDIA"; AudioAttributes.USAGE_GAME -> "GAME"
+        AudioAttributes.USAGE_VOICE_COMMUNICATION -> "VOICE_COMMUNICATION"; AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING -> "VOICE_COMM_SIGNALLING"
+        AudioAttributes.USAGE_ALARM -> "ALARM"; AudioAttributes.USAGE_NOTIFICATION -> "NOTIFICATION"; AudioAttributes.USAGE_NOTIFICATION_RINGTONE -> "RINGTONE"
+        AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY -> "ACCESSIBILITY"; AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE -> "NAVIGATION"
+        AudioAttributes.USAGE_ASSISTANCE_SONIFICATION -> "SONIFICATION"; AudioAttributes.USAGE_ASSISTANT -> "ASSISTANT"
+        else -> u.toString()
+    }
+
     private fun startRec() {
         if (recording) return
-        val rec = runCatching { buildRecord() }.getOrElse { L.e("快捷录音：AudioRecord 创建失败", it); hintText = tr("录音启动失败：{0}", it.message ?: ""); hintWarn = true; return }
+        val rec = runCatching { openRecord() }.getOrElse { L.e("快捷录音：AudioRecord 创建失败", it); hintText = tr("录音启动失败：{0}", it.message ?: ""); hintWarn = true; return }
         if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); hintText = tr("录音启动失败：麦克风可能被占用"); hintWarn = true; return }
         val dir = File(cacheDir, "quickrec").apply { mkdirs(); listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.delete() } }
         val f = File(dir, tr("快捷录音") + " " + java.text.SimpleDateFormat("MMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".wav")
-        out = f; recMs = 0; peak = 0; silentMs = 0; recording = true
+        out = f; recMs = 0; peak = 0; silentMs = 0; silentLogged = false; recording = true
+        val ch = recCh
+        playingAtStart = if (src == 1) playingDesc() else ""
         phase = 1; doneOk = false; timeText = "00:00"; hintWarn = false
         hintText = if (src == 1) tr("正在录其他 App 的声音…") else tr("正在录麦克风…")
         th = Thread({
@@ -348,13 +400,23 @@ class QuickRecService : Service() {
             try {
                 RandomAccessFile(f, "rw").use { raf ->
                     raf.setLength(0); raf.write(ByteArray(44))
-                    val buf = ShortArray(SR / 50); val bb = ByteArray(buf.size * 2)
+                    // 每次读 20 ms；双声道时 buf 按帧交错（L R L R…），写盘前混成单声道
+                    val buf = ShortArray(SR / 50 * ch); val bb = ByteArray(SR / 50 * 2)
                     rec.startRecording()
                     while (recording && recMs < MAX_MS) {
-                        val n = rec.read(buf, 0, buf.size)
-                        if (n <= 0) { if (n < 0) { L.w("快捷录音：read=$n"); break }; continue }
+                        val got = rec.read(buf, 0, buf.size)
+                        if (got <= 0) { if (got < 0) { L.w("快捷录音：read=$got"); break }; continue }
+                        val n = got / ch
+                        if (n == 0) continue
                         var pk = 0
-                        for (i in 0 until n) { val s = buf[i].toInt(); val a = abs(s); if (a > pk) pk = a; bb[2 * i] = (s and 0xff).toByte(); bb[2 * i + 1] = ((s shr 8) and 0xff).toByte() }
+                        for (i in 0 until n) {
+                            val s = if (ch == 2) {
+                                val l = buf[2 * i].toInt(); val r = buf[2 * i + 1].toInt()
+                                val al = abs(l); val ar = abs(r); if (al > pk) pk = al; if (ar > pk) pk = ar
+                                (l + r) shr 1
+                            } else buf[i].toInt().also { val a = abs(it); if (a > pk) pk = a }
+                            bb[2 * i] = (s and 0xff).toByte(); bb[2 * i + 1] = ((s shr 8) and 0xff).toByte()
+                        }
                         raf.write(bb, 0, n * 2); bytes += n * 2
                         if (pk > peak) peak = pk
                         silentMs = if (pk < 4) silentMs + n * 1000L / SR else 0
@@ -367,7 +429,8 @@ class QuickRecService : Service() {
             if (recMs >= MAX_MS) h.post { if (recording) stopRec() }
         }, "quickrec").apply { start() }
         tick()
-        L.i("快捷录音：开始录音 → ${f.name}")
+        L.i("快捷录音：开始录音 → ${f.name}（${if (src == 1) "其他 App 的声音" else "麦克风"}，${SR / 1000}k ${if (ch == 2) "双声道→单声道" else "单声道"}）")
+        if (src == 1) L.i("快捷录音：开始时正在播放：$playingAtStart")
     }
 
     /** 回填 44 字节 WAV 头（PCM 16 bit 单声道 [SR]） */
@@ -383,7 +446,11 @@ class QuickRecService : Service() {
         if (!recording) return
         val s = recMs / 1000
         timeText = "%02d:%02d".format(java.util.Locale.ROOT, s / 60, s % 60)
-        if (src == 1 && silentMs >= 3000) { hintText = tr("一直是静音：正在播放的 App 可能禁止录制它的声音（部分音乐、视频、通话 App），换个 App 或改用麦克风"); hintWarn = true }
+        // 连续 3 秒全是静音（每 20 ms 一块，峰值都 < 4）→ 提示行用 error 色
+        if (src == 1 && silentMs >= 3000) {
+            hintText = tr("没有录到声音：对方 App 可能禁止录制（抖音等），可改用麦克风"); hintWarn = true
+            if (!silentLogged) { silentLogged = true; L.w("快捷录音：已连续 ${silentMs}ms 静音，此刻正在播放：${playingDesc()}") }
+        }
         else if (src == 1) { hintText = tr("正在录其他 App 的声音…"); hintWarn = false }
         h.postDelayed({ tick() }, 200)
     }
@@ -402,7 +469,8 @@ class QuickRecService : Service() {
             peak < 4 -> tr("录到的全是静音：正在播放的 App 可能禁止录制它的声音，重录或改用麦克风")
             else -> tr("已录 {0} 秒，点「完成」回到 MicMask", s)
         }
-        L.i("快捷录音：停止 ${recMs}ms 峰值 $peak")
+        if (src == 1) L.i("快捷录音：停止 ${recMs}ms 峰值 $peak（${recCh} 声道）；开始时正在播放：$playingAtStart；停止时正在播放：${playingDesc()}")
+        else L.i("快捷录音：停止 ${recMs}ms 峰值 $peak")
     }
 
     private fun finish() {

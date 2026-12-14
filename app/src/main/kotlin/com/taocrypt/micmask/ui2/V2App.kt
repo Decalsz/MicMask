@@ -1546,7 +1546,7 @@ private fun ImportRow(vm: MainViewModel, st: UiState) {
 @Composable
 private fun VoiceActionIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: Color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             width: androidx.compose.ui.unit.Dp = 44.dp, onClick: () -> Unit) {
-    // 音色卡片右侧按钮收紧：宽 34dp（高仍 44dp，保证可点），给长音色名留宽度
+    // 音色卡片右侧按钮：宽 40dp（高 44dp，保证可点）；名称最多 3 行、副信息行单行省略，长音色名不会把按钮挤出
     IconButton(onClick = onClick, modifier = Modifier.width(width).height(44.dp), minHeight = 44.dp, minWidth = width) {
         Icon(icon, contentDescription = desc, modifier = Modifier.size(20.dp), tint = tint)
     }
@@ -1581,27 +1581,27 @@ private fun VoiceItem(vm: MainViewModel, st: UiState, v: String, handle: Modifie
                     Spacer(Modifier.height(6.dp))
                     top.yukonga.miuix.kmp.basic.LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(end = 8.dp))
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
-                    // P3：引擎小标签（RVC / MeanVC2），放在副信息行最前
+                    // P3：引擎小标签（RVC / MeanVC2），放在副信息行最前；两种引擎同一套配色（主色字 + 主色浅底），
+                    // 只有选中（使用中）的卡片底色加深，取代原来副信息行里的「使用中」文字
                     val isMv2 = remember(v, st.liveVoices) { vm.voiceIsMv2(v) }
                     Box(Modifier.padding(end = 6.dp).clip(RoundedCornerShape(4.dp))
-                        .background(if (isMv2) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f) else MiuixTheme.colorScheme.secondaryContainer)
+                        .background(primary.copy(alpha = if (sel) 0.14f else 0.06f))
                         .padding(horizontal = 5.dp, vertical = 1.dp)) {
-                        Text(if (isMv2) "MeanVC2" else "RVC", fontSize = 10.sp, maxLines = 1,
-                            color = if (isMv2) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSecondaryContainer)
+                        Text(if (isMv2) "MeanVC2" else "RVC", fontSize = 10.sp, maxLines = 1, color = primary)
                     }
                     // 大小：小于 1 MB 显示 KB（声纹音色 .emb 只有几 KB，以前按 %.1f MB 显示成 0.0 MB）
                     val size = remember(v, st.liveVoices) { com.taocrypt.micmask.SizeFmt.of(vm.voiceSizeBytes(v)) }
-                    Text("${if (compat) tr("兼容模式 · ") else ""}${if (pinned) tr("已置顶 · ") else ""}${if (sel) tr("使用中 · ") else ""}${if (v in st.voiceCfgs) tr("已配置 · ") else ""}$size", fontSize = 12.sp, color = Summary,
+                    Text("${if (compat) tr("兼容模式 · ") else ""}${if (pinned) tr("已置顶 · ") else ""}${if (v in st.voiceCfgs) tr("已配置 · ") else ""}$size", fontSize = 12.sp, color = Summary,
                         modifier = Modifier.weight(1f, fill = false), maxLines = 1, softWrap = false,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
             Text(if (pinned) tr("取消置顶") else tr("置顶"), Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.togglePinVoice(v) }
-                .padding(horizontal = 4.dp, vertical = 6.dp), fontSize = 13.sp, color = primary, maxLines = 1, softWrap = false)
+                .padding(horizontal = 6.dp, vertical = 6.dp), fontSize = 13.sp, color = primary, maxLines = 1, softWrap = false)
             // round10：编辑 / 分享 / 删除统一用 Material Icons Outlined，图标 20dp、可点区域 44dp，同一行垂直居中、等间距靠右；删除用 error 色
-            VoiceActionIcon(Icons.Outlined.Edit, tr("编辑"), width = 34.dp) { renaming = true }
-            VoiceActionIcon(Icons.Outlined.Share, tr("分享"), width = 34.dp) { exporting = true }
-            VoiceActionIcon(Icons.Outlined.Delete, tr("删除"), tint = MiuixTheme.colorScheme.error, width = 34.dp) { deleting = true }
+            VoiceActionIcon(Icons.Outlined.Edit, tr("编辑"), width = 40.dp) { renaming = true }
+            VoiceActionIcon(Icons.Outlined.Share, tr("分享"), width = 40.dp) { exporting = true }
+            VoiceActionIcon(Icons.Outlined.Delete, tr("删除"), tint = MiuixTheme.colorScheme.error, width = 40.dp) { deleting = true }
         }
     }
     if (exporting) VoiceExportDialog(vm, v) { exporting = false }
