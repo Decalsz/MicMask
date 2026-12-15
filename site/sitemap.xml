@@ -19,6 +19,10 @@
     <changefreq>weekly</changefreq>
   </url>
   <url>
+    <loc>https://micmask.taocrypt.com/resources/</loc>
+    <changefreq>weekly</changefreq>
+  </url>
+  <url>
     <loc>https://micmask.taocrypt.com/module/</loc>
     <changefreq>monthly</changefreq>
   </url>
