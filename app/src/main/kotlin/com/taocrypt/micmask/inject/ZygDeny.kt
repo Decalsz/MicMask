@@ -53,14 +53,15 @@ object ZygDeny {
     fun isCritical(name: String, home: Set<String> = homePkgs): Boolean {
         val n = name.trim()
         if (n.isEmpty()) return false
-        val base = n.substringBefore(':')
+        // round5：白名单条目可带用户（包名@userId），按包名判断
+        val base = n.substringBefore(':').substringBefore('@')
         if (base in EXACT || n in EXACT || base in home) return true
         return PREFIX.keys.any { base.startsWith(it) }
     }
 
     /** 关键系统进程的理由；不是 → null */
     fun reason(name: String, home: Set<String> = homePkgs): String? {
-        val base = name.trim().substringBefore(':')
+        val base = name.trim().substringBefore(':').substringBefore('@')
         EXACT[base]?.let { return it }
         PREFIX.entries.firstOrNull { base.startsWith(it.key) }?.let { return it.value }
         return if (base in home) "桌面（本机 HOME 应用）" else null

@@ -24,7 +24,7 @@
 #include <unistd.h>
 
 #ifndef MM_ZYG_VERSION
-#define MM_ZYG_VERSION "4"   // = module.prop versionCode = App MicInjector.MODULE_BUILD（micmask_shm.h 的 MM_MODULE_BUILD 是共享内存头的构建号，布局没变仍为 3）
+#define MM_ZYG_VERSION "5"   // = module.prop versionCode = App MicInjector.MODULE_BUILD（micmask_shm.h 的 MM_MODULE_BUILD 是共享内存头的构建号，布局没变仍为 3）
 #endif
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "MicMaskZyg", __VA_ARGS__)
 
@@ -94,22 +94,44 @@ bool critical(const char* name) {
     return false;
 }
 
-bool listed(int fd, const char* base) {
+/**
+ * 白名单判定（round5：按用户勾选分身）。targets.txt 的条目以空白 / , / ; 分隔，两种写法：
+ *   包名          旧写法：该包在所有用户（主空间 + 分身）里都加载
+ *   包名@userId   新写法：只在该用户里加载（App 同时写一行裸包名，给旧模块兼容）
+ * 某包只要出现过「包名@」条目，就只认 包名@<本进程 userId>；否则认裸包名。userId < 0 = 不分用户（只看是否列出）。
+ * 与 App 的 TargetSpec.moduleHit 一致（JVM 单测 TargetSpecTest）。
+ */
+bool listedIn(const char* buf, const char* base, int userId) {
+    const size_t bl = strlen(base);
+    if (bl == 0) return false;
+    bool bare = false, per = false, hit = false;
+    const char* p = buf;
+    while (*p) {
+        while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t' || *p == ',' || *p == ';') ++p;
+        const char* s = p;
+        while (*p && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t' && *p != ',' && *p != ';') ++p;
+        const size_t n = size_t(p - s);
+        if (n < bl || memcmp(s, base, bl) != 0) continue;
+        if (n == bl) { bare = true; continue; }
+        if (s[bl] != '@') continue;
+        per = true;
+        // 解析 @ 后的十进制 userId
+        long v = 0; bool ok = n > bl + 1 && n - bl - 1 <= 9;
+        for (size_t i = bl + 1; ok && i < n; ++i) { if (s[i] < '0' || s[i] > '9') ok = false; else v = v * 10 + (s[i] - '0'); }
+        if (ok && userId >= 0 && v == userId) hit = true;
+    }
+    if (userId < 0) return bare || per;
+    return per ? hit : bare;
+}
+
+bool listed(int fd, const char* base, int userId) {
     if (fd < 0) return false;
-    char buf[8192];
+    static char buf[32768];
     ssize_t n = ::read(fd, buf, sizeof(buf) - 1);
     close(fd);
     if (n <= 0) return false;
     buf[n] = 0;
-    const size_t bl = strlen(base);
-    char* p = buf;
-    while (*p) {
-        while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t' || *p == ',' || *p == ';') ++p;
-        char* s = p;
-        while (*p && *p != ' ' && *p != '\n' && *p != '\r' && *p != '\t' && *p != ',' && *p != ';') ++p;
-        if (size_t(p - s) == bl && bl > 0 && memcmp(s, base, bl) == 0) return true;
-    }
-    return false;
+    return listedIn(buf, base, userId);
 }
 
 template <class T>
@@ -189,18 +211,20 @@ public:
         // 关键系统进程：不读白名单、不加载（进程全名和去掉 :后缀的包名都查）
         if (critical(name) || critical(base)) {
             // 白名单里确实写了它（旧版 App 或手动写的）才记一行，便于在诊断里看到「被拒绝」
-            if (listed(open(mm::MM_TARGETS, O_RDONLY | O_CLOEXEC), base)) zmark("deny %s", name);
+            if (listed(open(mm::MM_TARGETS, O_RDONLY | O_CLOEXEC), base, -1)) zmark("deny %s", name);
             unload();
             return;
         }
         // 白名单：/dev 优先（App / 注入服务实时写），回退模块目录里的副本（service.sh 每 3 s 同步）
         int dir = api_->getModuleDir();
         bool hit = false;
+        // round5：按用户勾选（包名@userId），userId = uid / 100000（AOSP UserHandle.PER_USER_RANGE）
+        const int userId = int(args->uid) / 100000;
         int lf = open(mm::MM_TARGETS, O_RDONLY | O_CLOEXEC);
-        if (lf >= 0) hit = listed(lf, base);
-        else if (dir >= 0) hit = listed(openat(dir, "targets.txt", O_RDONLY | O_CLOEXEC), base);
+        if (lf >= 0) hit = listed(lf, base, userId);
+        else if (dir >= 0) hit = listed(openat(dir, "targets.txt", O_RDONLY | O_CLOEXEC), base, userId);
         if (!hit) { if (dir >= 0) close(dir); unload(); return; }
-        zmark("hit %s uid=%d", name, int(args->uid));
+        zmark("hit %s uid=%d user=%d", name, int(args->uid), userId);
 
         auto* pcm = mapFile<mm::MmPcm>(mm::MM_PCM, PROT_READ);
         auto* st = mapFile<mm::MmStat>(mm::MM_STAT, PROT_READ | PROT_WRITE);

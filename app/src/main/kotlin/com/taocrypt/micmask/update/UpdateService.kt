@@ -24,21 +24,27 @@ class UpdateService : Service() {
         runCatching {
             ServiceCompat.startForeground(this, Updater.NID, n,
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
-        }.onFailure { stopSelf() }
+        }.onFailure { gate.onDestroyed(); stopSelf(); return START_NOT_STICKY }
+        // round5：下载在 startForeground 之前就结束 / 失败 → 挂上前台后再停
+        if (gate.onForeground()) stopSelf()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        gate.onDestroyed()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
     companion object {
         const val ACTION_CANCEL = "com.taocrypt.micmask.update.CANCEL"
+        /** round5：startForegroundService 与 startForeground / stopService 的配对（见 repo.FgStopGate） */
+        private val gate = com.taocrypt.micmask.repo.FgStopGate()
         fun start(ctx: Context) = runCatching {
+            gate.onStartRequested()
             val i = Intent(ctx, UpdateService::class.java)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
-        fun stop(ctx: Context) = runCatching { ctx.stopService(Intent(ctx, UpdateService::class.java)) }
+        fun stop(ctx: Context) = runCatching { if (gate.onStopRequested()) ctx.stopService(Intent(ctx, UpdateService::class.java)) }
     }
 }

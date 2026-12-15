@@ -78,7 +78,7 @@ object ShellMain {
             for (i in 0 until pt.size - 3) {
                 val t = pt[i]
                 a[i] = when {
-                    t.name == "android.content.AttributionSource" ->
+                    android.os.Build.VERSION.SDK_INT >= 31 && t.name == "android.content.AttributionSource" ->
                         android.content.AttributionSource.Builder(android.os.Process.myUid()).setPackageName("com.android.shell").build()
                     t == String::class.java -> (if (strings++ == 0 && pt.size - 3 >= 2 && pt[0] == String::class.java && pt[1] == String::class.java) "com.android.shell" else authority)
                     else -> null

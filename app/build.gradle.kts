@@ -14,8 +14,8 @@ android {
         applicationId = "com.taocrypt.micmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 200
-        versionName = "2.1.4-alpha.8"
+        versionCode = 201
+        versionName = "2.1.4-alpha.9"
         // Beacon 后台（公告 / 推荐位 / 匿名统计 / 反馈）：CI 从 Secrets 注入，源码与本地构建为空 → SDK 关闭
         fun env(k: String) = (System.getenv(k) ?: "").replace("\\", "").replace("\"", "")
         buildConfigField("String", "BEACON_URL", "\"${env("BEACON_URL")}\"")
@@ -67,6 +67,8 @@ android {
         // CI 发版不因 lint 中断
         checkReleaseBuilds = false
         abortOnError = false
+        // round5：-PlintNewApiOnly=true 时只查 NewApi（CI 报告用：minSdk 26，查启动路径上的 API 28+ 调用）
+        if (project.hasProperty("lintNewApiOnly")) { checkOnly += "NewApi"; xmlReport = true; textReport = true }
     }
 
     compileOptions {

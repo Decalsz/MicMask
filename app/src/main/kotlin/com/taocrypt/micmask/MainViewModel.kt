@@ -666,6 +666,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var idxOk = 0
     /** 本次导入每个 .index 实际保留的条数，拼进导入完成提示 */
     private val idxNotes = mutableListOf<String>()
+    private var mv2b = Mv2Batch()
     fun importModelFiles(uris: List<Uri>) {
         if (uris.isEmpty() || _state.value.importing) return
         val known0 = (ModelStore.required + ModelStore.optional + ModelStore.FCPE).toSet()
@@ -690,6 +691,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     var n = 0
                     compat = 0; compatErr = null; pthOk = 0; idxOk = 0; idxNotes.clear(); importAliases.clear(); importCfgs.clear()
                     val pthVids = ArrayList<String>(); val indexUris = ArrayList<Pair<Uri, String>>(); var pthTried = 0
+                    mv2b = Mv2Batch()   // round5：MeanVC2 文件（实时套装 / 说话人编码器）也认
+                    val mv2Tick = { nm: String, nb: Long -> _state.value = _state.value.copy(importName = "$nm · ${nb shr 20} MB") }
                     fun save(name: String, input: java.io.InputStream) {
                         _state.value = _state.value.copy(importName = name)
                         val dst = File(dir, name)
@@ -728,11 +731,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                                 if (vid.isNotBlank()) j.optJSONObject("config")?.let { c -> VoiceCfg.decode(c.toString())?.let { importCfgs[vid] = it } }
                                             }
                                         } else if (!e.isDirectory && en in known) save(en, z)
+                                        else if (!e.isDirectory && mv2ImportEntry(e.name, z, mv2b, mv2Tick)) { n++; _state.value = _state.value.copy(importDone = n) }
                                     }
                                 }
                             }
                         } else if (base in known) {
                             ctx.contentResolver.openInputStream(u)!!.use { save(base, it) }
+                        } else if (Mv2Import.identify(disp) != null) {
+                            ctx.contentResolver.openInputStream(u)!!.use { mv2ImportEntry(disp, it, mv2b, mv2Tick) }
+                            n++; _state.value = _state.value.copy(importDone = n)
                         } else if (base.lowercase().endsWith(".onnx")) {
                             // 兼容模式：w-okada voice-changer 导出的 RVC ONNX，先落盘检查再改名成 <音色>_stream_compat.onnx
                             val tmp = File(dir, "compat_import.part")
@@ -774,6 +781,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             _state.value = _state.value.copy(importing = false, importName = "")
+            val mv2Note = kotlinx.coroutines.withContext(Dispatchers.IO) { mv2BatchMsg(mv2b) }
             for ((vid, nm) in importAliases) if (vid in ModelStore.voices(ctx) && ctx.getSharedPreferences("live", 0).getString("alias_$vid", null).isNullOrBlank()) {
                 ModelStore.setVoiceAlias(ctx, vid, nm); L.i("导入：音色 $vid 显示名 → $nm（来自导出包）")
             }
@@ -792,7 +800,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         else -> tr("没找到模型文件（要选模型 zip 或那几个 .onnx/.bin）")
                     } },
                     { L.e("模型导入失败", it); tr("模型导入失败：{0}", it.message) },
-                )
+                ).let { t -> if (mv2Note == null) t else if (result.getOrNull() == mv2b.ok.size + mv2b.errs.size + (if (mv2b.spkNoConsent) 1 else 0)) mv2Note else "$t；$mv2Note" }
             )
         }
     }
@@ -935,8 +943,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             !inj.shizukuPermitted() -> tr("Shizuku 已运行，未授权本 App")
             else -> tr("Shizuku 已授权") + (if (inj.binder != null) tr("，注入服务：") + inj.ping() else "")
         }
-        val uids = _state.value.qqInjectTarget.split(',', ' ', ';').filter { it.isNotBlank() }
-            .joinToString { p -> val u = inj.uidOf(ctx, p.trim()); if (u < 0) tr("{0} 未安装", p.trim()) else "uid=$u" }
+        // round5：目标可带用户（包名@userId）
+        val uids = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.qqInjectTarget)
+            .joinToString { t -> val tg = inj.resolveTargets(ctx, t); if (tg.uids.isEmpty()) tr("{0} 未安装", t) else "uid=" + tg.uids.joinToString("/") }
         _state.value = _state.value.copy(
             speakerMode = !inj.shizukuGranted(),
             qqShizuku = txt + tr("\n目标：{0}", uids) + "\nAndroid ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
@@ -1871,6 +1880,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("mv2_spk_consent", true).apply()
         L.i("提取声纹：用户已确认编码器许可（CC BY-SA 3.0）并勾选已取得声音本人同意")
         if (mvxEncoderReady() || mvxBusy()) return
+        if (noRepoBlock("说话人编码器", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER)) return
         mvxCancel = false; mvxMsg.value = null
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
             com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("说话人编码器"))
@@ -1884,7 +1894,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 mvxMsg.value = tr("说话人编码器已下载，可以录音或选择音频了")
             } catch (t: Throwable) {
                 if (t is java.util.concurrent.CancellationException) { L.i("提取声纹：编码器下载已取消（已下好的分片保留，下次续传）"); mvxMsg.value = tr("已取消下载，下次会接着下") }
-                else { L.e("提取声纹：编码器下载失败", t); mvxMsg.value = tr("失败：{0}", t.message ?: t.javaClass.simpleName) + dlNetNote(t) }
+                else { L.e("提取声纹：编码器下载失败", t); mvxMsg.value = tr("失败：{0}", t.message ?: t.javaClass.simpleName) + dlNetNote(t)
+                    com.taocrypt.micmask.repo.DownloadNetHint.failedWithImport(com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER) }
             } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx); mvxStage.value = null }
         }
     }
@@ -1901,6 +1912,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从已启用仓库下载实时套装（已下好则不动）；进度显示在提取页的步骤行，可取消（已下好的分片保留，下次续传） */
     fun mv2ModelDownload() {
         if (MeanVc2Store.ready(ctx) || mvxBusy()) return
+        if (noRepoBlock("MeanVC2 模型", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2)) return
         mvxCancel = false; mvxMsg.value = null
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
             com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"))
@@ -1914,10 +1926,85 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 mvxMsg.value = tr("MeanVC2 模型已下载")
             } catch (t: Throwable) {
                 if (t is java.util.concurrent.CancellationException) { L.i("MeanVC2 模型：下载已取消（已下好的分片保留，下次续传）"); mvxMsg.value = tr("已取消下载，下次会接着下") }
-                else { L.e("MeanVC2 模型：下载失败", t); mvxMsg.value = tr("失败：{0}", t.message ?: t.javaClass.simpleName) + dlNetNote(t) }
+                else { L.e("MeanVC2 模型：下载失败", t); mvxMsg.value = tr("失败：{0}", t.message ?: t.javaClass.simpleName) + dlNetNote(t)
+                    com.taocrypt.micmask.repo.DownloadNetHint.failedWithImport(com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2) }
             } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx); mvxStage.value = null }
         }
     }
+    /**
+     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置；MeanVC2 / 编码器另给「手动导入」）。
+     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）。返回 true = 已拦下
+     */
+    private fun noRepoBlock(what: String, kind: Int = 0): Boolean {
+        if (!com.taocrypt.micmask.repo.RepoGate.none(mvxRepos())) return false
+        L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置" + if (kind != 0) "或手动导入" else "")
+        com.taocrypt.micmask.repo.DownloadNetHint.noRepo(kind)
+        return true
+    }
+
+    // ---- round5：MeanVC2 手动导入（实时套装 fbank/asr/dit/vocos/gtm、说话人编码器 speaker.int8.onnx；可放在一个 zip 里）
+    /** 本次导入的累计：校验通过的文件名、出错说明、因未同意许可跳过的编码器 */
+    private class Mv2Batch { val ok = LinkedHashSet<String>(); val errs = ArrayList<String>(); var spkNoConsent = false }
+
+    /** 是 MeanVC2 文件就导入并返回 true（编码器需已同意许可，否则记下跳过）；不是返回 false */
+    private fun mv2ImportEntry(name: String, input: java.io.InputStream, b: Mv2Batch, tick: (String, Long) -> Unit = { _, _ -> }): Boolean {
+        val spec = Mv2Import.identify(name) ?: return false
+        if (spec.name != name.substringAfterLast('/')) L.i("MeanVC2 手动导入：$name 按 ${spec.name} 识别")
+        if (spec.speaker && !mvxConsented()) { b.spkNoConsent = true; L.w("MeanVC2 手动导入：还没同意说话人编码器许可，跳过 $name"); return true }
+        val r = runCatching { MeanVc2Store.importOne(ctx, spec, input) { n -> tick(spec.name, n) } }
+            .getOrElse { MeanVc2Store.Imported(spec, tr("{0} 导入失败：{1}", spec.name, it.message ?: it.javaClass.simpleName)) }
+        if (r.err == null) b.ok += spec.name else b.errs += r.err
+        return true
+    }
+
+    /** 导入结束的提示：通过几个、实时套装还缺哪些、哪个不对 */
+    private fun mv2BatchMsg(b: Mv2Batch): String? {
+        if (b.ok.isEmpty() && b.errs.isEmpty() && !b.spkNoConsent) return null
+        val miss = runCatching { MeanVc2Store.finishImport(ctx, b.ok) }.getOrElse { L.e("MeanVC2 手动导入：整理失败", it); emptyList() }
+        val parts = ArrayList<String>()
+        val streamOk = b.ok.count { it != Mv2Import.SPEAKER.name }
+        if (streamOk > 0) parts += if (miss.isEmpty()) tr("MeanVC2 模型已导入，可以用了") else tr("MeanVC2 模型已导入 {0} 个，还缺 {1}", streamOk, miss.joinToString("、"))
+        if (Mv2Import.SPEAKER.name in b.ok) parts += tr("说话人编码器已导入，可以提取音色模型了")
+        if (b.spkNoConsent) parts += tr("说话人编码器没有导入：请先在「提取音色模型」页同意许可说明后再导入")
+        if (b.errs.isNotEmpty()) parts += tr("未导入：{0}", b.errs.joinToString("；"))
+        L.i("MeanVC2 手动导入：通过 ${b.ok.joinToString().ifEmpty { "无" }}；失败 ${b.errs.size} 个；实时套装还缺 ${miss.joinToString().ifEmpty { "无" }}")
+        return parts.joinToString("；")
+    }
+
+    /** 「提取音色模型」页 / 下载失败提示里的「手动导入」：选文件或 zip（可多选） */
+    fun mv2ImportFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (mvxLive()) { toast(tr("正在实时变声，请先停止变声再导入")); return }
+        if (mvxBusy() || mvxPreview.value == 1) { toast(tr("正在处理，请稍候")); return }
+        mvxMsg.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            val b = Mv2Batch(); var other = 0
+            try {
+                for (u in uris) {
+                    val disp = queryName(u) ?: u.lastPathSegment.orEmpty()
+                    mvxStage.value = tr("正在导入 {0}…", disp)
+                    val tick = { nm: String, n: Long -> mvxStage.value = tr("正在导入并校验 {0}（{1} MB）…", nm, n shr 20) }
+                    if (disp.lowercase().endsWith(".zip")) {
+                        ctx.contentResolver.openInputStream(u)!!.use { raw ->
+                            java.util.zip.ZipInputStream(raw.buffered(1 shl 20)).use { z ->
+                                while (true) { val e = z.nextEntry ?: break; if (!e.isDirectory && !mv2ImportEntry(e.name, z, b, tick)) other++ }
+                            }
+                        }
+                    } else if (Mv2Import.identify(disp) != null) ctx.contentResolver.openInputStream(u)!!.use { mv2ImportEntry(disp, it, b, tick) }
+                    else other++
+                }
+                mvxMsg.value = mv2BatchMsg(b) ?: tr("没找到 MeanVC2 模型文件（fbank.onnx、asr.int8.onnx、dit.int8.onnx、vocos.int8.onnx、gtm.onnx、speaker.int8.onnx，或装着它们的 zip）")
+            } catch (t: Throwable) {
+                L.e("MeanVC2 手动导入失败", t); mvxMsg.value = tr("导入失败：{0}", t.message ?: t.javaClass.simpleName)
+            } finally { mvxStage.value = null }
+        }
+    }
+    /** 记下用户同意编码器许可（手动导入前的同一个弹窗） */
+    fun mvxConsent() {
+        prefs.edit().putBoolean("mv2_spk_consent", true).apply()
+        L.i("提取声纹：用户已确认编码器许可（CC BY-SA 3.0）并勾选已取得声音本人同意（手动导入）")
+    }
+
     /** 删实时套装；实时变声中 / 提取或试听生成中不删（引擎正读着这些文件） */
     fun mv2ModelDelete() {
         if (mvxLive()) { toast(tr("正在实时变声，请先停止变声再删除")); return }
@@ -1997,7 +2084,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         L.i("提取声纹：编码器已释放")
         mvxResult.value = Mv2Extracted(emb, tr0.voicedMs, wav.size * 1000 / MeanVc2Speaker.SR, src)
     }
-    /** 快捷录音（悬浮窗）交回：提取音色模型 / 音效包添加到「快捷录音」分组 / 导入本地音频 */
+    /** 快捷录音（悬浮窗）交回：提取音色模型 / 音效包添加到「快捷录音」分组 / 导入本地音频 / 文件变声的待转换文件（round5） */
     private fun onQuickRec(r: QuickRec.Result) {
         val u = Uri.fromFile(r.file)
         L.i("快捷录音：处理 ${r.target} ${r.file.name} ${r.ms}ms 来源 ${if (r.src == 1) "其他 App 的声音" else "麦克风"}")
@@ -2005,6 +2092,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             QuickRec.TARGET_MV2 -> mvxPickFile(u, tr("悬浮窗录音"))
             QuickRec.TARGET_SFX -> importToGroup(listOf(u), tr("快捷录音"))
             QuickRec.TARGET_LOCAL -> importSounds(listOf(u), fx = false)
+            QuickRec.TARGET_FILE -> {
+                if (_state.value.busy || _state.value.recording) { _state.value = _state.value.copy(toast = tr("正在处理其他任务，悬浮窗录音没有载入，稍后再试")); return }
+                pickAudio(u)
+            }
             else -> L.w("快捷录音：未知调用方 ${r.target}")
         }
     }
@@ -2025,6 +2116,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val r = mvxResult.value ?: return
         if (mvxLive()) { mvxMsg.value = tr("正在实时变声，试听会抢 CPU，请先停止变声"); return }
+        if (!MeanVc2Store.ready(ctx) && noRepoBlock("试听（MeanVC2 模型）", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2)) return
         if (mvxBusy()) { mvxMsg.value = tr("正在处理，请稍候"); return }
         mvxPreview.value = 1; mvxMsg.value = null
         viewModelScope.launch(Dispatchers.IO) {
@@ -2121,6 +2213,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun fcpeDownload(onDone: (Boolean) -> Unit) {
         if (fcpeJob?.isActive == true) return
+        if (noRepoBlock("FCPE 音高模型")) { onDone(false); return }
         fcpeJob = viewModelScope.launch(Dispatchers.IO) {
             com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("FCPE 音高模型"))
             val ok = try {
@@ -2657,7 +2750,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val r = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching {
                 val path = SoundBoard.buildMim3(ctx, group, author, desc, items)
                 var n = 0
-                if (alsoImport) {
+                if (alsoImport && android.os.Build.VERSION.SDK_INT >= 29) {
                     val tmp = java.io.File(ctx.cacheDir, "self.mim3")
                     // 直接再读一遍生成的文件导入，保证和别人拿到的一致
                     val uri = ctx.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(android.provider.MediaStore.Downloads._ID),
@@ -2776,6 +2869,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (pack != SoundBoard.PACK_FX) File(SoundBoard.dir(ctx), pack).takeIf { it.isDirectory }?.deleteRecursively()
         _state.value = _state.value.copy(sfxSel = null, toast = tr("已删除分组（{0} 个）", del.size))
         L.i("删除分组 $pack ${del.size} 个")
+        refreshSounds()
+    }
+    /** round5：音效分组改名（目录、.pack.json、「不在悬浮窗显示」开关一起迁移） */
+    fun renameGroup(from: String, to: String): Boolean {
+        val playing = _state.value.sfxPlaying; val prev = _state.value.sfxPreview
+        if (playing?.startsWith("$from/") == true) stopSound()
+        if (prev?.startsWith("$from/") == true) stopPreview()
+        val (name, err) = SoundBoard.renameGroup(ctx, from, to)
+        if (err != null || name == null) { _state.value = _state.value.copy(toast = err ?: tr("改名失败")); return false }
+        if (name != from) {
+            val off = SfxGroups.renameOff(_state.value.packsOff, from, name)
+            prefs.edit().putString("packsOff", off.joinToString("\n")).apply()
+            _state.value = _state.value.copy(packsOff = off, toast = tr("分组已改名为「{0}」", name))
+        }
+        refreshSounds()
+        return true
+    }
+    /** round5：把多选的音效移到分组 [group]（已有分组或新名字）；预设音效不动，目标同名自动加序号 */
+    fun moveSelectedTo(group: String) {
+        val ids = _state.value.sfxSel ?: return
+        val existing = SoundBoard.fxGroups(ctx)
+        val g = if (SfxGroups.dirOf(group) in existing) SfxGroups.dirOf(group) else when (val c = SfxGroups.checkNew(group, existing)) {
+            is SfxGroups.Check.Ok -> c.name
+            is SfxGroups.Check.Exists -> c.name
+            is SfxGroups.Check.Empty -> { _state.value = _state.value.copy(toast = tr("分组名不能为空")); return }
+            else -> { _state.value = _state.value.copy(toast = tr("「{0}」是保留名，换一个", group.trim())); return }
+        }
+        val mv = _state.value.sounds.filter { it.id in ids && !SoundBoard.isPreset(it) && SoundBoard.isFx(it) && it.pack != g }
+        if (mv.any { it.id == _state.value.sfxPlaying }) stopSound()
+        if (mv.any { it.id == _state.value.sfxPreview }) stopPreview()
+        var ok = 0
+        mv.forEach { s -> runCatching { SoundBoard.moveTo(ctx, s, g) }.onSuccess { if (it != null) ok++ }.onFailure { L.e("移动音效失败 ${s.id}", it) } }
+        L.i("多选移动音效 $ok/${mv.size} 个 → $g")
+        _state.value = _state.value.copy(sfxSel = null, toast = tr("已移动 {0} 个到「{1}」", ok, if (g == SoundBoard.PACK_FX) tr("预设音效") else g))
         refreshSounds()
     }
     fun deleteSound(s: SoundBoard.Sound) { if (_state.value.sfxPlaying == s.id) stopSound(); SoundBoard.delete(s); refreshSounds() }
@@ -3319,6 +3446,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun downloadRepoModel(m: com.taocrypt.micmask.repo.ModelRepo.RModel, onlyMissing: Boolean = false) {
+        if (noRepoBlock("模型 ${m.id}")) return
         val man = repoManifest ?: return
         if (_state.value.dlId != null || com.taocrypt.micmask.inject.MicInjector.liveOn) return
         _state.value = _state.value.copy(dlId = m.id, dlProgress = 0f, dlName = "")
@@ -3337,6 +3465,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从模型仓库下载文件变声（句级）模型，只下缺的 */
     fun downloadFileModel() {
         if (_state.value.dlId != null) return
+        if (noRepoBlock("句级模型")) return
         val man = repoManifest
         if (man == null) { refreshRepo(); _state.value = _state.value.copy(toast = tr("正在获取仓库清单，稍后再点一次")); return }
         _state.value = _state.value.copy(dlId = "file", dlProgress = 0f, dlName = "")
@@ -3354,6 +3483,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从模型仓库下载 TTS 全套（模型 + 参考特征），只下缺的 */
     fun downloadTts() {
         if (_state.value.dlId != null) return
+        if (noRepoBlock("TTS 模型")) return
         val man = repoManifest
         if (man == null) { refreshRepo(); _state.value = _state.value.copy(toast = tr("正在获取仓库清单，稍后再点一次")); return }
         _state.value = _state.value.copy(dlId = "tts", dlProgress = 0f, dlName = "")
@@ -3560,9 +3690,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(toast = tr("已删除 {0}", ModelStore.voiceLabel(v)))
     }
 
-    /** 白名单：已选包名集合（存成逗号分隔，沿用注入目标字段） */
-    fun whitelist(): Set<String> = _state.value.qqInjectTarget.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    fun setWhitelist(pkgs: Set<String>) = setQqInjectTarget(pkgs.sorted().joinToString(","))
+    /** 白名单：已选条目集合（存成逗号分隔，沿用注入目标字段）；round5 起条目是「包名@userId」，旧配置的纯包名 = 主空间 + 所有分身（见 TargetSpec） */
+    fun whitelist(): Set<String> = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.qqInjectTarget).toCollection(LinkedHashSet())
+    fun setWhitelist(pkgs: Set<String>) = setQqInjectTarget(com.taocrypt.micmask.inject.TargetSpec.format(pkgs))
+    /** round5：「指定 App」列分身用：各用户（主空间以外）已装应用（阻塞，后台线程调） */
+    fun userApps(): List<com.taocrypt.micmask.inject.MicInjector.UserApps> = com.taocrypt.micmask.inject.MicInjector.userApps(ctx)
 
     /** 进程内供音开关（设置「运行模式」）；变声中不能改 */
     fun setZygMode(on: Boolean) {
@@ -3586,7 +3718,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (pkgs - m.keys).forEach { m[it] = now }; m.keys.retainAll(pkgs); saveZygAddedAt(m)
         inj.zygTargets = pkgs.toSet()
         prefs.edit().putStringSet("zyg_targets", pkgs.toSet()).apply()
-        _state.value = _state.value.copy(zygTargets = pkgs.toSet(), zygRestart = _state.value.zygRestart.filter { it in pkgs })
+        _state.value = _state.value.copy(zygTargets = pkgs.toSet(), zygRestart = _state.value.zygRestart.filter { it in com.taocrypt.micmask.inject.TargetSpec.pkgs(pkgs) })
         Thread {
             val err = inj.pushZygTargets()
             if (err != null) L.w("进程内供音：写白名单失败：$err") else L.i("进程内供音白名单：${pkgs.sorted().joinToString().ifEmpty { "（空）" }}")
@@ -3604,7 +3736,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun checkZygRestart0() {
         val inj = com.taocrypt.micmask.inject.MicInjector
         val m = zygAddedAt(); m.keys.retainAll(inj.zygTargets)
-        val list = runCatching { inj.zygStaleRunning(m) }.getOrDefault(emptyList())
+        // round5：条目可带用户（包名@userId）；进程按包名查，同一包取最晚加入的时刻
+        val byPkg = LinkedHashMap<String, Long>()
+        m.forEach { (k, v) -> val p = com.taocrypt.micmask.inject.TargetSpec.pkgOf(k); byPkg[p] = maxOf(byPkg[p] ?: Long.MIN_VALUE, v) }
+        val list = runCatching { inj.zygStaleRunning(byPkg) }.getOrDefault(emptyList())
         _state.value = _state.value.copy(zygRestart = list)
     }
 

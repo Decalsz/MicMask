@@ -108,7 +108,13 @@ class FloatingPlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        // round5：系统重建（intent == null）不自己弹小窗，记一行就退出；不新开会话日志
+        if (intent == null) {
+            L.note(applicationContext, "悬浮小窗服务被系统重建，已忽略（flags=$flags startId=$startId）")
+            stopSelf(); return START_NOT_STICKY
+        }
+        L.init(applicationContext)
+        when (intent.action) {
             ACTION_HIDE -> {
                 removeBall()
                 stopSelf()
@@ -127,7 +133,7 @@ class FloatingPlayService : Service() {
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     // ------------------------------------------------------------ 前台通知
@@ -413,7 +419,7 @@ class FloatingPlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        L.init(applicationContext)
+        // round5：L.init 挪到 onStartCommand 的正常路径（系统重建时不新开会话日志）
         I18n.init(applicationContext)
         running = true
     }

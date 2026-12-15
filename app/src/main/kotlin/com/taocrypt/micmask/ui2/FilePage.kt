@@ -146,6 +146,9 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
                             else -> perm.launch(android.Manifest.permission.RECORD_AUDIO) }
                     }, enabled = !st.busy, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                 }
+                // round5：悬浮窗录音（复用快捷录音悬浮窗：录麦克风 / 其他 App 的声音），录完回到这里作为待转换文件
+                Spacer(Modifier.height(8.dp))
+                QuickRecButton(vm, com.taocrypt.micmask.QuickRec.TARGET_FILE, Modifier.fillMaxWidth(), enabled = !st.busy && !st.recording, live = st.liveOn)
                 if (st.recording) {
                     Spacer(Modifier.height(10.dp))
                     Text(tr("录音中 %02d:%02d · %.1f kHz").format(st.recElapsedMs / 60000, st.recElapsedMs / 1000 % 60, st.recSampleRate / 1000f), fontSize = 13.sp)

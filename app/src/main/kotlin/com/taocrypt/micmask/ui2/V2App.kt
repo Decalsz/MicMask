@@ -324,10 +324,17 @@ fun V2App(vm: MainViewModel) {
         // latency-help：「延迟太高？」自检弹窗（状态行按钮 / 反馈分流打开）
         LatencyHelpDialog(vm, st) { sub = null; PageJump.go(1) }
         // dl-net-hint：下载慢 / 中断网络说明；「打开模型仓库设置」= 设置栏并展开「模型仓库」
-        DownloadNetHintDialog {
+        // round5：MeanVC2 下载失败时的「手动导入」（编码器先走许可 / 本人同意弹窗）
+        val mv2Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.mv2ImportFiles(uris) }
+        var mv2ConsentAsk by remember { mutableStateOf(false) }
+        DownloadNetHintDialog(openRepo = {
             ctx.getSharedPreferences("ui", 0).edit().putBoolean("fold_repo", false).apply()
             sub = null; PageJump.go(3)
-        }
+        }, manualImport = { kind ->
+            if (kind == com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER && !vm.mvxConsented()) mv2ConsentAsk = true
+            else mv2Picker.launch(arrayOf("*/*"))
+        })
+        if (mv2ConsentAsk) Mv2EncoderDialog(vm, vm.mvxEncoderReady(), onDismiss = { mv2ConsentAsk = false }, onImport = { mv2Picker.launch(arrayOf("*/*")) })
         if (st.monSpeakerAsk) {
             WindowDialog(show = true, title = tr("外放时打开耳返？"), onDismissRequest = { vm.monSpeakerDone(false) }) {
                 Text(tr("现在没有戴耳机。耳返会从扬声器放出变声后的声音，再被麦克风收进去，容易啸叫或产生回音，对方也会听到。建议先戴耳机。"), fontSize = 14.sp)
@@ -1904,6 +1911,23 @@ private fun LazyListScope.soundBoardPage(vm: MainViewModel, st: UiState, open: (
                         TextButton(tr("删除"), onClick = { vm.deleteGroup(pack); askDel = false }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                     }
                 }
+                // round5：分组改名（预设音效分组不能改）
+                var askRen by remember(pack) { mutableStateOf(false) }
+                if (pack != com.taocrypt.micmask.SoundBoard.PACK_FX) Text(tr("改名"), Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = st.sfxBusy.isEmpty()) { askRen = true }
+                    .padding(horizontal = 8.dp, vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+                if (askRen) {
+                    var nn by remember(pack) { mutableStateOf(pack) }
+                    WindowDialog(show = true, title = tr("分组改名"), summary = tr("改名后音效、悬浮窗开关和导出的音效包都用新名字。"), onDismissRequest = { askRen = false }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextField(value = nn, onValueChange = { nn = it.take(40) }, label = tr("新分组名"), singleLine = true)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(tr("取消"), onClick = { askRen = false }, modifier = Modifier.weight(1f))
+                                TextButton(tr("保存"), onClick = { if (vm.renameGroup(pack, nn)) askRen = false }, enabled = nn.isNotBlank(),
+                                    modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                            }
+                        }
+                    }
+                }
                 Text(tr("导出音效包"), Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = st.sfxBusy.isEmpty()) { vm.exportGroup(pack) }
                     .padding(horizontal = 8.dp, vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
                 // 开关：关闭后不在悬浮窗显示（App 内照常可播）
@@ -2036,6 +2060,26 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
 @Composable
 private fun SfxSelBar(vm: MainViewModel, st: UiState, sel: Set<String>, all: List<com.taocrypt.micmask.SoundBoard.Sound>) {
     var ask by remember { mutableStateOf(false) }
+    var move by remember { mutableStateOf(false) }
+    if (move) {
+        val groups = remember { vm.fxGroups() }
+        var g by remember { mutableStateOf("") }
+        WindowDialog(show = true, title = tr("移动 {0} 个音效到分组", sel.size), summary = tr("目标分组里有同名音效时自动加序号；预设音效不移动。"), onDismissRequest = { move = false }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (groups.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    groups.forEach { x ->
+                        val label = if (x == com.taocrypt.micmask.SoundBoard.PACK_FX) tr("预设音效") else x
+                        TextButton(label, onClick = { g = label }, colors = if (g == label) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors())
+                    }
+                }
+                TextField(value = g, onValueChange = { g = it.take(40) }, label = tr("分组名（填新名字即新建分组）"), singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(tr("取消"), onClick = { move = false }, modifier = Modifier.weight(1f))
+                    TextButton(tr("移动"), onClick = { vm.moveSelectedTo(g); move = false }, enabled = g.isNotBlank(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
+        }
+    }
     val ids = all.filterNot { com.taocrypt.micmask.SoundBoard.isPreset(it) }.map { it.id }.toSet()
     Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2045,6 +2089,8 @@ private fun SfxSelBar(vm: MainViewModel, st: UiState, sel: Set<String>, all: Lis
                     onClick = { vm.sfxSelSet(if (sel.containsAll(ids)) emptySet() else ids) }, modifier = Modifier.weight(1f))
                 TextButton(tr("重命名"), enabled = sel.size == 1, onClick = { vm.sfxRename(sel.first()) }, modifier = Modifier.weight(1f))
             }
+            // round5：移动到其他分组（只在音效包页；本地音频不分组）
+            if (st.sfxTab == 0) TextButton(tr("移动到分组"), enabled = sel.isNotEmpty(), onClick = { move = true }, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(tr("完成"), onClick = { vm.sfxSelEnd() }, modifier = Modifier.weight(1f))
                 TextButton(tr("删除 {0}", sel.size), enabled = sel.isNotEmpty(), onClick = { ask = true }, modifier = Modifier.weight(1f),
@@ -2082,7 +2128,7 @@ private fun SoundTiles(vm: MainViewModel, st: UiState, list: List<com.taocrypt.m
             }) { vm.previewSound(s.id) }
     }
     TileGroup(tiles, st.gridLayout)
-    if (sel == null && (st.gridLayout || list.isNotEmpty())) Text(tr("长按进入多选（删除、重命名）"), Modifier.padding(horizontal = 24.dp), fontSize = 11.sp, color = Summary)
+    if (sel == null && (st.gridLayout || list.isNotEmpty())) Text(tr("长按进入多选（删除、重命名、移动到分组）"), Modifier.padding(horizontal = 24.dp), fontSize = 11.sp, color = Summary)
     LaunchedEffect(st.sfxRename) { st.sfxRename?.let { id -> list.firstOrNull { it.id == id }?.let { edit = it; vm.sfxRenameDone() } } }
     edit?.let { s ->
         var text by remember(s.id) { mutableStateOf(s.name) }
@@ -2679,7 +2725,19 @@ fun Fader(label: String, value: Float, text: String? = null, reset: Float? = nul
 
 // ------------------------------------------------------------------ 白名单选择
 
-private class AppInfo(val pkg: String, val label: String, val icon: ImageBitmap?, val installed: Long, val system: Boolean, val game: Boolean = false)
+/** round5：一行 = 一个应用在一个用户里（主空间 / 分身 / 工作资料各一行）；[user] = userId，[kind] 见 CloneUids.userKind */
+private class AppInfo(val pkg: String, val label: String, val icon: ImageBitmap?, val installed: Long, val system: Boolean, val game: Boolean = false,
+                      val user: Int = 0, val kind: Int = 0) {
+    val key: String get() = com.taocrypt.micmask.inject.TargetSpec.token(pkg, user)
+}
+
+/** 行标题：主空间不加标注；分身 / 工作资料 / 其他用户标注用户号 */
+private fun appRowLabel(a: AppInfo): String = when (a.kind) {
+    com.taocrypt.micmask.inject.CloneUids.KIND_MAIN -> a.label
+    com.taocrypt.micmask.inject.CloneUids.KIND_CLONE -> tr("{0}（分身 {1}）", a.label, a.user)
+    com.taocrypt.micmask.inject.CloneUids.KIND_WORK -> tr("{0}（工作资料 {1}）", a.label, a.user)
+    else -> tr("{0}（用户 {1}）", a.label, a.user)
+}
 
 @Composable
 private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List<String> = emptyList()) {
@@ -2698,23 +2756,41 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
         if (zyg) vm.checkZygRestart()
         all = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
+            val me = com.taocrypt.micmask.inject.MicInjector.myUserId()
+            val selPkgs = com.taocrypt.micmask.inject.TargetSpec.pkgs(sel)
             val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val launchable = pm.queryIntentActivities(launch, PackageManager.MATCH_ALL).map { it.activityInfo.packageName }.toSet()
-            pm.getInstalledPackages(0).mapNotNull { pi ->
-                val ai = pi.applicationInfo ?: return@mapNotNull null
-                if (pi.packageName == ctx.packageName) return@mapNotNull null
+            fun row(ai: android.content.pm.ApplicationInfo, pkg: String, installed: Long, user: Int, kind: Int, mainUser: Boolean): AppInfo? {
+                if (pkg == ctx.packageName) return null
                 // round7 N12：uid < 10000 的系统应用（系统电话 com.android.phone / incallui 等）注入接管不了，不列出（已选中的保留以便取消）
-                if (ai.uid < android.os.Process.FIRST_APPLICATION_UID && pi.packageName !in sel) return@mapNotNull null
+                if (com.taocrypt.micmask.inject.CloneUids.appId(ai.uid) < android.os.Process.FIRST_APPLICATION_UID && pkg !in selPkgs) return null
                 // 2.1.4：进程内供音不列关键系统进程（SystemUI、桌面、GMS、电话、设置…，模块 loader 也会硬拒绝）；已选中的保留并标红以便取消
-                if (zyg && pi.packageName !in sel && com.taocrypt.micmask.inject.ZygDeny.isCritical(pi.packageName)) return@mapNotNull null
-                val sys = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                if (zyg && pkg !in selPkgs && com.taocrypt.micmask.inject.ZygDeny.isCritical(pkg)) return null
+                val sysFlag = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
                     (ai.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
-                // 默认只列有桌面图标的用户应用；勾选「系统应用」后列出全部（含系统、无图标的），已选中的始终保留
-                AppInfo(pi.packageName, ai.loadLabel(pm).toString(),
+                // 默认只列有桌面图标的用户应用（分身里的只看系统标志）；勾选「系统应用」后列出全部，已选中的始终保留
+                return AppInfo(pkg, ai.loadLabel(pm).toString(),
                     runCatching { ai.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull(),
-                    pi.firstInstallTime, sys || pi.packageName !in launchable,
-                    @Suppress("DEPRECATION") (ai.category == android.content.pm.ApplicationInfo.CATEGORY_GAME || (ai.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0))
+                    installed, sysFlag || (mainUser && pkg !in launchable),
+                    @Suppress("DEPRECATION") (ai.category == android.content.pm.ApplicationInfo.CATEGORY_GAME || (ai.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME) != 0),
+                    user, kind)
             }
+            val out = ArrayList<AppInfo>()
+            pm.getInstalledPackages(0).forEach { pi -> val ai = pi.applicationInfo ?: return@forEach
+                row(ai, pi.packageName, pi.firstInstallTime, me, com.taocrypt.micmask.inject.CloneUids.KIND_MAIN, true)?.let { out += it } }
+            // round5：分身 / 工作资料等其他用户里的应用各列一行（只装在分身里、主空间没装的也列出）
+            runCatching { vm.userApps() }.getOrDefault(emptyList()).forEach { u ->
+                u.pkgs.forEach { pkg ->
+                    val pi = runCatching { pm.getPackageInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES) }.getOrNull() ?: return@forEach
+                    val ai = pi.applicationInfo ?: return@forEach
+                    row(ai, pkg, pi.firstInstallTime, u.id, u.kind, false)?.let { out += it }
+                }
+            }
+            // 已选但本机查不到的条目（如分身已删除）：仍列出以便取消
+            sel.mapNotNull { com.taocrypt.micmask.inject.TargetSpec.parseToken(it) }.filter { e -> e.user != null && out.none { it.pkg == e.pkg && it.user == e.user } }
+                .forEach { e -> out += AppInfo(e.pkg, e.pkg, null, 0L, false, false, e.user!!,
+                    com.taocrypt.micmask.inject.CloneUids.userKind(e.user!!, me, 0, null, null)) }
+            out
         }
     }
     val collator = remember { java.text.Collator.getInstance(java.util.Locale.CHINA) }
@@ -2752,9 +2828,11 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                 else Comparator { x, y -> collator.compare(x.label, y.label) }
             val byOrder = if (desc) asc.reversed() else asc
             // 已选的置顶，其余按所选方式排
-            val list = src.filter { (showSys || !it.system || it.pkg in sel) &&
+            val isOn = { a: AppInfo -> com.taocrypt.micmask.inject.TargetSpec.isOn(sel, a.pkg, a.user) }
+            // 同一应用的主空间 / 分身行排在一起（主空间在前）
+            val list = src.filter { (showSys || !it.system || isOn(it)) &&
                     (q.isBlank() || it.label.contains(q, true) || it.pkg.contains(q, true)) }
-                .sortedWith(compareBy<AppInfo> { it.pkg !in sel }.then(byOrder))
+                .sortedWith(compareBy<AppInfo> { !isOn(it) }.then(byOrder).thenBy { it.pkg }.thenBy { it.kind }.thenBy { it.user })
             val fmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA) }
             if (zyg) Text(tr("进程内供音只在勾选的应用里加载（默认不选任何应用）。已在运行的应用需重启后生效；游戏的反作弊可能检测到进程内加载的代码。"),
                 fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
@@ -2762,28 +2840,31 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                 fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
             // round10：勾选 / 保存后检测正在运行、加入白名单前就已启动的目标 → 提示需重启，并提供一键重启（root am force-stop）
             if (zyg && restart.isNotEmpty()) {
-                val names = restart.joinToString("、") { p -> src.firstOrNull { it.pkg == p }?.label ?: p }
+                val names = restart.joinToString("、") { p -> src.firstOrNull { it.pkg == p && it.kind == com.taocrypt.micmask.inject.CloneUids.KIND_MAIN }?.label ?: src.firstOrNull { it.pkg == p }?.label ?: p }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(tr("需重启这些应用才能生效：{0}", names), fontSize = 12.sp, color = MiuixTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                     TextButton(tr("一键重启"), onClick = { vm.restartZygTargets() }, modifier = Modifier.padding(start = 8.dp))
                 }
             }
-            Text(tr("{0} 个应用", list.size) + if (sel.isNotEmpty()) tr(" · 已选 {0} 个置顶", sel.size) else "", fontSize = 12.sp, color = Summary,
+            if (src.any { it.kind != com.taocrypt.micmask.inject.CloneUids.KIND_MAIN }) Text(tr("主空间和每个分身 / 工作资料里的应用分别列出，可以分别勾选。"),
+                fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+            Text(tr("{0} 个应用", list.size) + if (sel.isNotEmpty()) tr(" · 已选 {0} 个置顶", list.count(isOn)) else "", fontSize = 12.sp, color = Summary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             LazyColumn(Modifier.weight(1f)) {
-                items(list, key = { it.pkg }) { a ->
-                    val on = a.pkg in sel
+                items(list, key = { it.key }) { a ->
+                    val on = isOn(a)
                     val denied = zyg && com.taocrypt.micmask.inject.ZygDeny.isCritical(a.pkg)
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (a.icon != null) Image(a.icon, null, Modifier.size(40.dp)) else Spacer(Modifier.size(40.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(a.label + (if (a.system) tr(" · 系统") else "") + (if (zyg && a.game) tr(" · 游戏（反作弊风险）") else ""), fontWeight = FontWeight.Medium)
+                            Text(appRowLabel(a) + (if (a.system) tr(" · 系统") else "") + (if (zyg && a.game) tr(" · 游戏（反作弊风险）") else ""), fontWeight = FontWeight.Medium)
                             if (denied) Text(tr("系统关键应用，模块不会加载，请取消勾选"), fontSize = 11.sp, color = Color(0xFFE53935))
                             Text("${a.pkg} · ${fmt.format(java.util.Date(a.installed))}", fontSize = 11.sp, color = Summary, maxLines = 1)
                         }
                         Checkbox(state = ToggleableState(on), onClick = cb@{
                             if (denied && !on) { vm.toast(tr("系统关键应用，模块不会加载，请取消勾选")); return@cb }
-                            sel = if (!on) sel + a.pkg else sel - a.pkg
+                            // round5：按用户勾选；旧配置的纯包名第一次改动时展开成当时列出的各用户条目
+                            sel = com.taocrypt.micmask.inject.TargetSpec.toggle(sel, a.pkg, a.user, src.filter { it.pkg == a.pkg }.map { it.user })
                             if (zyg) {
                                 vm.setZygTargets(sel)
                                 // 游戏：进程内供音会把代码加载进它的进程，反作弊可能检测到

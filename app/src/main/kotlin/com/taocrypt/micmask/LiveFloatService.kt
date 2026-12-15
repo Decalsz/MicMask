@@ -51,6 +51,8 @@ class LiveFloatService : Service() {
         private const val RING_OFF = 0x66FFFFFF
         val LOOK_KEYS = setOf("lf_ball_dp", "lf_ball_alpha", "lf_panel_scale", "lf_panel_alpha", "lf_autohide", "lf_panel_w", "lf_panel_h")
         private const val RING_BUSY = 0xFFFF9F0A.toInt()
+        /** round5：麦克风临时静音中（色环 + 角标 + 按钮同色） */
+        private const val MUTE_RED = 0xFFE5484D.toInt()
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -60,6 +62,7 @@ class LiveFloatService : Service() {
     private var expanded = false
     private lateinit var ball: android.widget.FrameLayout
     private lateinit var ring: GradientDrawable
+    private var muteBadge: TextView? = null
     private var dockRight = false
     private var homeY = 0
     /** 外观（设置页可调）：悬浮球直径 dp、悬浮球透明度、控制窗缩放、控制窗透明度 */
@@ -90,8 +93,13 @@ class LiveFloatService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // round5：intent == null = 进程被杀后系统按 sticky 重建服务。用户没打开 App，不自己弹悬浮球；lf_on 不动，打开 App 时 restoreLiveFloat 照常恢复
+        if (intent == null) {
+            L.note(applicationContext, "悬浮窗服务被系统重建，已忽略（flags=$flags startId=$startId）")
+            stopSelf(); return START_NOT_STICKY
+        }
         I18n.init(applicationContext)
-        if (intent?.action == "hide") { Prefs.main(applicationContext).edit().putBoolean("lf_on", false).apply(); remove(); stopSelf(); return START_NOT_STICKY }
+        if (intent.action == "hide") { Prefs.main(applicationContext).edit().putBoolean("lf_on", false).apply(); remove(); stopSelf(); return START_NOT_STICKY }
         // 不单独发通知：悬浮窗可见时进程本身算前台可感知；变声时由 LiveService 的常驻通知提供「开启悬浮窗」
         runCatching { getSystemService(NotificationManager::class.java).deleteNotificationChannel(CH) }
         if (root == null) {
@@ -100,7 +108,7 @@ class LiveFloatService : Service() {
         }
         running = true
         LiveService.refresh(applicationContext)
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() { Prefs.main(applicationContext).unregisterOnSharedPreferenceChangeListener(prefL); remove(); running = false; super.onDestroy() }
@@ -143,6 +151,13 @@ class LiveFloatService : Service() {
             addView(android.widget.ImageView(this@LiveFloatService).apply {
                 setImageResource(R.drawable.float_logo); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             }, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // round5：麦克风临时静音角标（收起成小球时也看得出在静音）
+            val badge = TextView(this@LiveFloatService).apply {
+                text = tr("静音"); setTextColor(Color.WHITE); textSize = 8f; typeface = Typeface.DEFAULT_BOLD; includeFontPadding = false
+                gravity = Gravity.CENTER; background = round(MUTE_RED, 6); setPadding(dp(3), dp(1), dp(3), dp(1)); visibility = View.GONE
+            }
+            muteBadge = badge
+            addView(badge, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         }
         stat = TextView(this).apply { setTextColor(0xFFAAAAAA.toInt()); textSize = 10f * ps; typeface = Typeface.MONOSPACE; text = tr("读取中…") }
         modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -459,7 +474,11 @@ class LiveFloatService : Service() {
         lastClip = clip
         h.postDelayed(this, if (ai) 120 else if (clip) 200 else 600)
     } }
-    private fun paintRing(on: Boolean) = ring.setStroke(dp(3), when { outVoiced -> RING_BUSY; on -> ACCENT; else -> RING_OFF })
+    private fun paintRing(on: Boolean) {
+        val muted = on && MicInjector.liveOn && MicInjector.micMuted
+        ring.setStroke(dp(3), when { muted -> MUTE_RED; outVoiced -> RING_BUSY; on -> ACCENT; else -> RING_OFF })
+        muteBadge?.visibility = if (muted) View.VISIBLE else View.GONE
+    }
 
     private fun vm(): MainViewModel? = MainViewModel.current
 
@@ -506,6 +525,11 @@ class LiveFloatService : Service() {
             // 降噪（通话录音源，带回声消除/降噪）：变声中切换会自动重启一次
             val aec = st?.liveAec == true
             modeRow.addView(chip(tr("降噪"), if (aec) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.toggleLiveAecAnywhere() })
+            // round5：麦克风临时静音（只在注入变声中显示）：人声置零，音效包 / 本地音频照常送出；停止变声自动复位
+            if (on && MicInjector.liveOn) {
+                val muted = MicInjector.micMuted
+                modeRow.addView(chip(if (muted) tr("已静音") else tr("静音"), if (muted) MUTE_RED else 0x33FFFFFF, R1) { toggleMute() })
+            }
             // after-211：AI 模式下「后期」按钮，点一下在 后期（无）→ 普通 → 声卡 之间循环，变声中即时生效
             if (mode == 0) {
                 val pf = st?.aiPostFx ?: 0
@@ -514,31 +538,16 @@ class LiveFloatService : Service() {
             }
         }
         fitDefaultWidth()
-        // 语音包
-        val sk = "${st?.sfxPlaying}|${st?.sounds?.size}|${st?.sfxLoop}|${st?.packsOff}"
+        // 语音包。round5：播放 / 停止只改按钮文字和颜色，不再整栏重建——以前每次开始 / 结束播放都 removeAllViews 重建，
+        // 各分组的横向滚动和面板的纵向滚动都被重置回开头（用户看到的「播放后悬浮窗位置重置」）。素材 / 分组变化需要重建时也先记下滚动位置再恢复。
+        val sk = "${st?.sounds?.joinToString(",") { it.id }}|${st?.packsOff}|${vm != null}"
         if (force || sk != lastSfxKey) {
-            lastSfxKey = sk
-            sfxRow.removeAllViews()
-            sfxHead.forEach { it.visibility = View.VISIBLE }; sfxRow.visibility = View.VISIBLE
-            if (vm != null && st != null) {
-                val shown = st.sounds.filter { it.pack !in st.packsOff }
-                // 音效包全部关闭：整栏（小标题 + 间隔 + 内容）隐藏；开任一包或正在放音效时恢复显示
-                val hide = st.sounds.isNotEmpty() && shown.isEmpty() && st.sfxPlaying == null
-                sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
-                sfxRow.visibility = if (hide) View.GONE else View.VISIBLE
-                if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
-                if (st.sfxPlaying != null) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); addView(chip(tr("■ 停止音效"), 0xFFE5484D.toInt()) { vm.stopSound() }) })
-                // 按分组展示：每组一个小标题 + 一行横向滚动
-                shown.groupBy { it.pack }.forEach { (pack, list) ->
-                    val title = when (pack) { SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
-                    sfxRow.addView(TextView(this).apply { text = "▍$title"; setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, sdp(4), 0, sdp(3)) })
-                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    list.forEach { so -> row.addView(chip((if (so.id == st.sfxPlaying) "▶ " else "") + so.name,
-                        if (so.id == st.sfxPlaying) ACCENT else 0x33FFFFFF, onLong = { vm.playSoundSpeaker(so.id) }) { vm.playSound(so.id) }) }
-                    sfxRow.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
-                }
+            if (sk != lastSfxKey || sfxChips.isEmpty()) {
+                lastSfxKey = sk
+                rebuildSfx(vm, st)
             }
         }
+        paintSfx(st)
         // after-211：AI 模式 + 后期（普通 / 声卡）：音色下面再列一行对应模式的预设，点了即时套到 AI 输出
         val pf = if (mode == 0 && st?.speakerMode != true) st?.aiPostFx ?: 0 else 0
         val pm = when (pf) { com.taocrypt.micmask.AiPostFx.NORMAL -> 1; com.taocrypt.micmask.AiPostFx.CARD -> 2; else -> 0 }
@@ -580,6 +589,68 @@ class LiveFloatService : Service() {
                     st.userPresets[2].orEmpty().forEach { p -> presetRow.addView(chip("★" + p.name, if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.applyUserPreset(p) }) }
                 }
             }
+        }
+    }
+
+    private fun toggleMute() {
+        val want = !MicInjector.micMuted
+        Thread {
+            val err = MicInjector.setMicMute(want)
+            h.post {
+                if (err != null) android.widget.Toast.makeText(applicationContext, tr("静音失败：{0}", err), android.widget.Toast.LENGTH_SHORT).show()
+                else android.widget.Toast.makeText(applicationContext, if (want) tr("麦克风已静音：对方听不到你说话，音效和本地音频照常播放") else tr("已取消静音"), android.widget.Toast.LENGTH_SHORT).show()
+                paintRing(vm()?.state?.value?.liveOn == true); refresh(true)
+            }
+        }.start()
+    }
+
+    /** 音效包按钮：id → 按钮（播放状态变化时就地改字改色） */
+    private val sfxChips = LinkedHashMap<String, Pair<TextView, String>>()
+    private var sfxStop: View? = null
+    /** 各分组横向滚动位置（按分组名记，重建 / 重新挂窗后恢复） */
+    private val sfxScrollX = HashMap<String, Int>()
+    private val sfxScrolls = HashMap<String, HorizontalScrollView>()
+
+    private fun rebuildSfx(vm: MainViewModel?, st: UiState?) {
+        sfxScrolls.forEach { (k, v) -> sfxScrollX[k] = v.scrollX }
+        val y = bodyScroll?.scrollY ?: 0
+        sfxRow.removeAllViews(); sfxChips.clear(); sfxScrolls.clear(); sfxStop = null
+        sfxHead.forEach { it.visibility = View.VISIBLE }; sfxRow.visibility = View.VISIBLE
+        if (vm == null || st == null) return
+        if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
+        val stopWrap = LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); visibility = View.GONE
+            addView(chip(tr("■ 停止音效"), 0xFFE5484D.toInt()) { vm()?.stopSound() }) }
+        sfxStop = stopWrap; sfxRow.addView(stopWrap)
+        // 按分组展示：每组一个小标题 + 一行横向滚动
+        st.sounds.filter { it.pack !in st.packsOff }.groupBy { it.pack }.forEach { (pack, list) ->
+            val title = when (pack) { SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
+            sfxRow.addView(TextView(this).apply { text = "▍$title"; setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, sdp(4), 0, sdp(3)) })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            list.forEach { so ->
+                val c = chip(so.name, 0x33FFFFFF, onLong = { vm()?.playSoundSpeaker(so.id) }) { vm()?.playSound(so.id) }
+                sfxChips[so.id] = c to so.name; row.addView(c)
+            }
+            val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+            sfxScrolls[pack] = hs
+            sfxRow.addView(hs)
+            sfxScrollX[pack]?.let { x -> hs.post { hs.scrollTo(x, 0) } }
+        }
+        bodyScroll?.let { b -> b.post { b.scrollTo(0, y) } }
+    }
+
+    private fun paintSfx(st: UiState?) {
+        val playing = st?.sfxPlaying
+        sfxChips.forEach { (id, p) ->
+            val (c, name) = p; val on = id == playing
+            val t = (if (on) "▶ " else "") + name
+            if (c.text.toString() != t) { c.text = t; c.background = round(if (on) ACCENT else 0x33FFFFFF, R2) }
+        }
+        sfxStop?.visibility = if (playing != null) View.VISIBLE else View.GONE
+        if (st != null) {
+            // 音效包全部关闭：整栏（小标题 + 间隔 + 内容）隐藏；开任一包或正在放音效时恢复显示
+            val hide = st.sounds.isNotEmpty() && st.sounds.none { it.pack !in st.packsOff } && playing == null
+            sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
+            sfxRow.visibility = if (hide) View.GONE else View.VISIBLE
         }
     }
 

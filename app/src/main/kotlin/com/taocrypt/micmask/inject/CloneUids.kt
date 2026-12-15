@@ -48,6 +48,46 @@ object CloneUids {
     fun isNewClone(u: Int, targetUids: IntArray, targetAppIds: Set<Int>, excluded: Set<Int>): Boolean =
         isAppUid(u) && u !in targetUids && u !in excluded && appId(u) in targetAppIds
 
+    // ---- round5：按用户分别勾选 ----
+    /** 用户类别：主空间 / 应用分身 / 工作资料 / 其他用户 */
+    const val KIND_MAIN = 0
+    const val KIND_CLONE = 1
+    const val KIND_WORK = 2
+    const val KIND_OTHER = 3
+    /** AOSP UserInfo.FLAG_MANAGED_PROFILE */
+    const val FLAG_MANAGED_PROFILE = 0x20
+
+    /**
+     * 用户类别（界面标注用）：[type] = UserInfo.userType（API 30+，如 android.os.usertype.profile.CLONE / .MANAGED，可能为空），
+     * [flags] = UserInfo.flags（未知传 0），[name] = UserInfo.name。[main] = App 自己所在的用户。
+     * MIUI / ColorOS / vivo 的双开用户多为 999（名字 XSpace 等，不带 CLONE 类型），按 id 和名字认。
+     */
+    fun userKind(id: Int, main: Int, flags: Int, type: String?, name: String?): Int {
+        if (id == main) return KIND_MAIN
+        val t = type.orEmpty().uppercase()
+        // 类型优先（API 30+ 有）；没有类型时才看 flags / id / 名字
+        if (t.contains("CLONE")) return KIND_CLONE
+        if (t.contains("MANAGED") || (flags and FLAG_MANAGED_PROFILE) != 0) return KIND_WORK
+        if (id == 999) return KIND_CLONE
+        val n = name.orEmpty()
+        if (Regex("(?i)clone|xspace|dual|twin|parallel|分身|双开|应用多开").containsMatchIn(n)) return KIND_CLONE
+        if (Regex("(?i)work|工作").containsMatchIn(n)) return KIND_WORK
+        return KIND_OTHER
+    }
+
+    /** `pm list users` 的每个用户：(id, name, flags)；flags 为十六进制，解析不了记 0 */
+    fun parsePmUserInfos(text: String): List<Triple<Int, String, Int>> =
+        Regex("""UserInfo\{(\d+):([^:}]*):([0-9a-fA-F]+)\}""").findAll(text).mapNotNull { m ->
+            val id = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+            Triple(id, m.groupValues[2], m.groupValues[3].toLongOrNull(16)?.toInt() ?: 0)
+        }.distinctBy { it.first }.toList()
+
+    /** 该 uid 是否在「指定 App」的用户范围内：[filter] = appId → 允许的 userId（null / 不在表里 = 不限用户，旧配置） */
+    fun allowed(uid: Int, filter: Map<Int, Set<Int>?>): Boolean {
+        val f = filter[appId(uid)] ?: return true
+        return userId(uid) in f
+    }
+
     /** 日志：「com.tencent.mm → uid 10234,99910234」 */
     fun line(pkg: String, uids: Collection<Int>): String = "$pkg → uid ${uids.joinToString(",")}"
 }

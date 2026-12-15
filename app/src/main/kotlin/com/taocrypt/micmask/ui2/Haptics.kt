@@ -39,6 +39,8 @@ class Haptics(private val view: View) {
 
     private fun prim(p: Int, scale: Float) {
         if (!sysOn()) return
+        // round5 lint NewApi：VibrationEffect.Composition 是 API 30
+        if (android.os.Build.VERSION.SDK_INT < 30) return
         runCatching { vib?.vibrate(VibrationEffect.startComposition().addPrimitive(p, scale).compose()) }
     }
 
