@@ -174,7 +174,7 @@ if [ ! -f $D/targets.txt ]; then
 fi
 MV=$(sed -n 's/^version=//p' $MODDIR/module.prop)
 MC=$(sed -n 's/^versionCode=//p' $MODDIR/module.prop)
-{ echo "module=$MV"; echo "module_code=$MC"; echo "app_uid=$AUID"; echo "pcm=$PCM_SIZE"; echo "stat=$STAT_SIZE"; echo "boot=$(now)"
+{ echo "module=$MV"; echo "module_code=$MC"; echo "targets_fmt=2"; echo "app_uid=$AUID"; echo "pcm=$PCM_SIZE"; echo "stat=$STAT_SIZE"; echo "boot=$(now)"
   echo "mode=$MODE"; [ "$MODE" != normal ] && echo "rescue=$(sed -n 's/^time=//p' $G/RESCUE.txt 2>/dev/null)"; } > $D/status
 chown 0:0 $D; chmod 0755 $D
 chown $AUID:2000 $D/pcm $D/targets.txt $D/status; chmod 0664 $D/pcm $D/targets.txt $D/status

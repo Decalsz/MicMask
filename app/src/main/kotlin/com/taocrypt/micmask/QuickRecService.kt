@@ -541,6 +541,8 @@ object QuickRec {
     const val TARGET_MV2 = "mv2"
     const val TARGET_SFX = "sfx"
     const val TARGET_LOCAL = "local"
+    /** round5：文件变声页「悬浮窗录音」，录完作为待转换文件 */
+    const val TARGET_FILE = "file"
     class Result(val target: String, val file: File, val src: Int, val ms: Long)
     val result = MutableStateFlow<Result?>(null)
     /** 录屏授权意图（只用于拿 MediaProjection 录声音） */

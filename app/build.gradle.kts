@@ -67,6 +67,8 @@ android {
         // CI 发版不因 lint 中断
         checkReleaseBuilds = false
         abortOnError = false
+        // round5：-PlintNewApiOnly=true 时只查 NewApi（CI 报告用：minSdk 26，查启动路径上的 API 28+ 调用）
+        if (project.hasProperty("lintNewApiOnly")) { checkOnly += "NewApi"; xmlReport = true; textReport = true }
     }
 
     compileOptions {

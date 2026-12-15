@@ -65,4 +65,27 @@ class CloneUidsTest {
     @Test fun logLine() {
         assertEquals("com.tencent.mm → uid 10234,99910234", CloneUids.line("com.tencent.mm", listOf(10234, 99910234)))
     }
+
+    @Test fun userKinds() {
+        assertEquals(CloneUids.KIND_MAIN, CloneUids.userKind(0, 0, 0, null, null))
+        assertEquals(CloneUids.KIND_CLONE, CloneUids.userKind(999, 0, 0x801010, "", "XSpace"))
+        assertEquals(CloneUids.KIND_CLONE, CloneUids.userKind(10, 0, 0x1030, "android.os.usertype.profile.CLONE", "Clone"))
+        assertEquals(CloneUids.KIND_WORK, CloneUids.userKind(11, 0, 0x1030, "android.os.usertype.profile.MANAGED", "Work profile"))
+        assertEquals(CloneUids.KIND_WORK, CloneUids.userKind(12, 0, 0x20, "", ""))
+        assertEquals(CloneUids.KIND_OTHER, CloneUids.userKind(13, 0, 0, "", "Guest"))
+        assertEquals(CloneUids.KIND_CLONE, CloneUids.userKind(14, 0, 0, null, "应用分身"))
+    }
+
+    @Test fun pmUserInfos() {
+        val t = "Users:\n\tUserInfo{0:机主:c13} running\n\tUserInfo{999:XSpace:801010} running\n\tUserInfo{11:Work profile:1030}\n"
+        assertEquals(listOf(Triple(0, "机主", 0xc13), Triple(999, "XSpace", 0x801010), Triple(11, "Work profile", 0x1030)), CloneUids.parsePmUserInfos(t))
+    }
+
+    @Test fun userFilterAllowed() {
+        val f = mapOf<Int, Set<Int>?>(10234 to setOf(0), 10500 to null)
+        assertTrue(CloneUids.allowed(10234, f))
+        assertFalse(CloneUids.allowed(99910234, f))
+        assertTrue(CloneUids.allowed(99910500, f))
+        assertTrue(CloneUids.allowed(99910777, f))   // 不在表里 = 不限
+    }
 }

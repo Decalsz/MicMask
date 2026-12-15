@@ -935,8 +935,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             !inj.shizukuPermitted() -> tr("Shizuku 已运行，未授权本 App")
             else -> tr("Shizuku 已授权") + (if (inj.binder != null) tr("，注入服务：") + inj.ping() else "")
         }
-        val uids = _state.value.qqInjectTarget.split(',', ' ', ';').filter { it.isNotBlank() }
-            .joinToString { p -> val u = inj.uidOf(ctx, p.trim()); if (u < 0) tr("{0} 未安装", p.trim()) else "uid=$u" }
+        // round5：目标可带用户（包名@userId）
+        val uids = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.qqInjectTarget)
+            .joinToString { t -> val tg = inj.resolveTargets(ctx, t); if (tg.uids.isEmpty()) tr("{0} 未安装", t) else "uid=" + tg.uids.joinToString("/") }
         _state.value = _state.value.copy(
             speakerMode = !inj.shizukuGranted(),
             qqShizuku = txt + tr("\n目标：{0}", uids) + "\nAndroid ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
@@ -1997,7 +1998,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         L.i("提取声纹：编码器已释放")
         mvxResult.value = Mv2Extracted(emb, tr0.voicedMs, wav.size * 1000 / MeanVc2Speaker.SR, src)
     }
-    /** 快捷录音（悬浮窗）交回：提取音色模型 / 音效包添加到「快捷录音」分组 / 导入本地音频 */
+    /** 快捷录音（悬浮窗）交回：提取音色模型 / 音效包添加到「快捷录音」分组 / 导入本地音频 / 文件变声的待转换文件（round5） */
     private fun onQuickRec(r: QuickRec.Result) {
         val u = Uri.fromFile(r.file)
         L.i("快捷录音：处理 ${r.target} ${r.file.name} ${r.ms}ms 来源 ${if (r.src == 1) "其他 App 的声音" else "麦克风"}")
@@ -2005,6 +2006,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             QuickRec.TARGET_MV2 -> mvxPickFile(u, tr("悬浮窗录音"))
             QuickRec.TARGET_SFX -> importToGroup(listOf(u), tr("快捷录音"))
             QuickRec.TARGET_LOCAL -> importSounds(listOf(u), fx = false)
+            QuickRec.TARGET_FILE -> {
+                if (_state.value.busy || _state.value.recording) { _state.value = _state.value.copy(toast = tr("正在处理其他任务，悬浮窗录音没有载入，稍后再试")); return }
+                pickAudio(u)
+            }
             else -> L.w("快捷录音：未知调用方 ${r.target}")
         }
     }
@@ -2776,6 +2781,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (pack != SoundBoard.PACK_FX) File(SoundBoard.dir(ctx), pack).takeIf { it.isDirectory }?.deleteRecursively()
         _state.value = _state.value.copy(sfxSel = null, toast = tr("已删除分组（{0} 个）", del.size))
         L.i("删除分组 $pack ${del.size} 个")
+        refreshSounds()
+    }
+    /** round5：音效分组改名（目录、.pack.json、「不在悬浮窗显示」开关一起迁移） */
+    fun renameGroup(from: String, to: String): Boolean {
+        val playing = _state.value.sfxPlaying; val prev = _state.value.sfxPreview
+        if (playing?.startsWith("$from/") == true) stopSound()
+        if (prev?.startsWith("$from/") == true) stopPreview()
+        val (name, err) = SoundBoard.renameGroup(ctx, from, to)
+        if (err != null || name == null) { _state.value = _state.value.copy(toast = err ?: tr("改名失败")); return false }
+        if (name != from) {
+            val off = SfxGroups.renameOff(_state.value.packsOff, from, name)
+            prefs.edit().putString("packsOff", off.joinToString("\n")).apply()
+            _state.value = _state.value.copy(packsOff = off, toast = tr("分组已改名为「{0}」", name))
+        }
+        refreshSounds()
+        return true
+    }
+    /** round5：把多选的音效移到分组 [group]（已有分组或新名字）；预设音效不动，目标同名自动加序号 */
+    fun moveSelectedTo(group: String) {
+        val ids = _state.value.sfxSel ?: return
+        val existing = SoundBoard.fxGroups(ctx)
+        val g = if (SfxGroups.dirOf(group) in existing) SfxGroups.dirOf(group) else when (val c = SfxGroups.checkNew(group, existing)) {
+            is SfxGroups.Check.Ok -> c.name
+            is SfxGroups.Check.Exists -> c.name
+            is SfxGroups.Check.Empty -> { _state.value = _state.value.copy(toast = tr("分组名不能为空")); return }
+            else -> { _state.value = _state.value.copy(toast = tr("「{0}」是保留名，换一个", group.trim())); return }
+        }
+        val mv = _state.value.sounds.filter { it.id in ids && !SoundBoard.isPreset(it) && SoundBoard.isFx(it) && it.pack != g }
+        if (mv.any { it.id == _state.value.sfxPlaying }) stopSound()
+        if (mv.any { it.id == _state.value.sfxPreview }) stopPreview()
+        var ok = 0
+        mv.forEach { s -> runCatching { SoundBoard.moveTo(ctx, s, g) }.onSuccess { if (it != null) ok++ }.onFailure { L.e("移动音效失败 ${s.id}", it) } }
+        L.i("多选移动音效 $ok/${mv.size} 个 → $g")
+        _state.value = _state.value.copy(sfxSel = null, toast = tr("已移动 {0} 个到「{1}」", ok, if (g == SoundBoard.PACK_FX) tr("预设音效") else g))
         refreshSounds()
     }
     fun deleteSound(s: SoundBoard.Sound) { if (_state.value.sfxPlaying == s.id) stopSound(); SoundBoard.delete(s); refreshSounds() }
@@ -3560,9 +3599,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(toast = tr("已删除 {0}", ModelStore.voiceLabel(v)))
     }
 
-    /** 白名单：已选包名集合（存成逗号分隔，沿用注入目标字段） */
-    fun whitelist(): Set<String> = _state.value.qqInjectTarget.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    fun setWhitelist(pkgs: Set<String>) = setQqInjectTarget(pkgs.sorted().joinToString(","))
+    /** 白名单：已选条目集合（存成逗号分隔，沿用注入目标字段）；round5 起条目是「包名@userId」，旧配置的纯包名 = 主空间 + 所有分身（见 TargetSpec） */
+    fun whitelist(): Set<String> = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.qqInjectTarget).toCollection(LinkedHashSet())
+    fun setWhitelist(pkgs: Set<String>) = setQqInjectTarget(com.taocrypt.micmask.inject.TargetSpec.format(pkgs))
+    /** round5：「指定 App」列分身用：各用户（主空间以外）已装应用（阻塞，后台线程调） */
+    fun userApps(): List<com.taocrypt.micmask.inject.MicInjector.UserApps> = com.taocrypt.micmask.inject.MicInjector.userApps(ctx)
 
     /** 进程内供音开关（设置「运行模式」）；变声中不能改 */
     fun setZygMode(on: Boolean) {
@@ -3586,7 +3627,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (pkgs - m.keys).forEach { m[it] = now }; m.keys.retainAll(pkgs); saveZygAddedAt(m)
         inj.zygTargets = pkgs.toSet()
         prefs.edit().putStringSet("zyg_targets", pkgs.toSet()).apply()
-        _state.value = _state.value.copy(zygTargets = pkgs.toSet(), zygRestart = _state.value.zygRestart.filter { it in pkgs })
+        _state.value = _state.value.copy(zygTargets = pkgs.toSet(), zygRestart = _state.value.zygRestart.filter { it in com.taocrypt.micmask.inject.TargetSpec.pkgs(pkgs) })
         Thread {
             val err = inj.pushZygTargets()
             if (err != null) L.w("进程内供音：写白名单失败：$err") else L.i("进程内供音白名单：${pkgs.sorted().joinToString().ifEmpty { "（空）" }}")
@@ -3604,7 +3645,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun checkZygRestart0() {
         val inj = com.taocrypt.micmask.inject.MicInjector
         val m = zygAddedAt(); m.keys.retainAll(inj.zygTargets)
-        val list = runCatching { inj.zygStaleRunning(m) }.getOrDefault(emptyList())
+        // round5：条目可带用户（包名@userId）；进程按包名查，同一包取最晚加入的时刻
+        val byPkg = LinkedHashMap<String, Long>()
+        m.forEach { (k, v) -> val p = com.taocrypt.micmask.inject.TargetSpec.pkgOf(k); byPkg[p] = maxOf(byPkg[p] ?: Long.MIN_VALUE, v) }
+        val list = runCatching { inj.zygStaleRunning(byPkg) }.getOrDefault(emptyList())
         _state.value = _state.value.copy(zygRestart = list)
     }
 

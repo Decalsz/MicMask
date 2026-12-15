@@ -511,7 +511,7 @@ object MicInjector {
     /** 写白名单：App 直接写 /dev/micmask/targets.txt，失败再经注入服务写；返回 null = 成功 */
     fun pushZygTargets(): String? {
         // 2.1.4：关键系统进程（SystemUI、桌面、GMS…）不写进白名单（模块 loader 也会硬拒绝）
-        val text = ShmSink.normalize(ZygDeny.allowed(zygTargets))
+        val text = TargetSpec.zygText(ZygDeny.allowed(zygTargets))
         val direct = ShmSink.writeTargets(text) ?: return null
         if (binder == null) return direct
         return runCatching {
@@ -534,7 +534,7 @@ object MicInjector {
             else -> null
         }
         val wantShm = want && why == null
-        val text = if (wantShm) ShmSink.normalize(ZygDeny.allowed(zygTargets)) else null
+        val text = if (wantShm) TargetSpec.zygText(ZygDeny.allowed(zygTargets)) else null
         if (wantShm) ShmSink.writeTargets(text!!)?.let { L.w("进程内供音：App 直接写白名单失败（$it），交给注入服务写") }
         val res = runCatching {
             call(InjectorService.TX_SINK, { it.writeInt(1); it.writeInt(if (wantShm) 1 else 0); it.writeString(text) }) { r ->
@@ -546,6 +546,9 @@ object MicInjector {
             res.first == 1 -> {
                 L.i("供音方式：进程内供音（模块 Zygisk ${zygiskVersion()}），目标：${zygTargets.sorted().joinToString()}")
                 zygModuleMismatch?.let { L.w("进程内供音：$it") }
+                // round5：按用户勾选的白名单（包名@userId）要新模块 loader 才认；旧模块只认裸包名 = 该包所有用户都加载
+                if (zygTargets.any { it.contains('@') } && !ShmSink.status().lineSequence().any { it.trim() == "targets_fmt=2" })
+                    L.w("进程内供音：手机上的模块不支持按用户区分（status 没有 targets_fmt=2），勾选的应用在所有分身里都会加载；重刷本版模块后生效")
                 "shm"
             }
             else -> { if (want) L.w("进程内供音不可用，回退 AudioPolicy 注入：${why ?: res.second ?: "?"}"); "policy" }
@@ -824,7 +827,7 @@ object MicInjector {
 
     /** 设置「停止注入」：当前的先让它自清理退出，再清掉所有注入进程（含卡死的） */
     fun forceKillAll(app: Context): String {
-        liveOn = false; perfLine = ""; perfDetail = ""
+        liveOn = false; micMuted = false; perfLine = ""; perfDetail = ""
         val b = binder
         if (b != null && b !is InjectorService) exitInjector(b, "用户强制停止")
         else if (b is InjectorService) runCatching { call(InjectorService.TX_DISARM) { } }
@@ -884,14 +887,105 @@ object MicInjector {
         ctx.packageManager.getApplicationInfo(pkg, 0).uid
     }.getOrDefault(-1)
 
+    /** round5：包的 appId（主空间没装、只装在分身里也能查到：MATCH_UNINSTALLED_PACKAGES）；查不到 -1 */
+    fun appIdOf(ctx: Context, pkg: String): Int {
+        val u = uidOf(ctx, pkg).takeIf { it >= 0 }
+            ?: runCatching { ctx.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES).uid }.getOrDefault(-1)
+        return if (u < 0) -1 else CloneUids.appId(u)
+    }
+    /** App 自己所在的用户（「主空间」） */
+    fun myUserId(): Int = CloneUids.userId(android.os.Process.myUid())
+
+    /** round5：目标配置解析结果：要发给注入端的 uid、用户过滤（appId → 允许的用户，null = 不限）、找不到的条目 */
+    class Targets(val uids: IntArray, val filter: Map<Int, Set<Int>?>, val missing: List<String>)
+
+    /** 目标配置（逗号分隔：包名 / 包名@userId，见 [TargetSpec]）→ uid 列表 + 用户过滤 */
+    fun resolveTargets(ctx: Context, spec: String): Targets {
+        val me = myUserId()
+        val uids = LinkedHashSet<Int>(); val filter = LinkedHashMap<Int, Set<Int>?>(); val missing = ArrayList<String>()
+        for ((pkg, users) in TargetSpec.userFilter(TargetSpec.tokens(spec))) {
+            val aid = appIdOf(ctx, pkg)
+            if (aid < 0) { missing += pkg; continue }
+            if (users == null) {
+                // 旧配置（裸包名）：主空间的 uid，注入端再按包名补所有分身（与 round5 之前一致）
+                uids += uidOf(ctx, pkg).takeIf { it >= 0 } ?: CloneUids.uidOf(me, aid)
+                filter[aid] = null
+            } else {
+                users.sorted().forEach { uids += CloneUids.uidOf(it, aid) }
+                filter[aid] = if (filter.containsKey(aid) && filter[aid] == null) null else (filter[aid].orEmpty() + users)
+            }
+        }
+        return Targets(uids.toIntArray(), filter, missing)
+    }
+
+    /** 发用户过滤（下一次 arm 用）；旧注入服务不认识就忽略 */
+    private fun sendTargetUsers(filter: Map<Int, Set<Int>?>) {
+        runCatching { call(InjectorService.TX_TARGET_USERS, { p ->
+            p.writeInt(filter.size)
+            filter.forEach { (aid, us) -> p.writeInt(aid); if (us == null) p.writeInt(-1) else { p.writeInt(us.size); us.forEach { p.writeInt(it) } } }
+        }) { } }.onFailure { L.w("MicInjector 发送目标用户过滤失败：${it.message}") }
+    }
+
+    /** App 端截断目标 uid（注入端上限 [TargetWire.MAX]）：超了记日志并 Toast 提示 */
+    private fun clampUids(app: Context, uids: IntArray): IntArray {
+        val (keep, cut) = TargetWire.clamp(uids)
+        if (cut > 0) {
+            L.w("MicInjector 目标 uid ${uids.size} 个，超过上限 ${TargetWire.MAX}，只接管前 ${keep.size} 个（丢掉 $cut 个）")
+            main.post { android.widget.Toast.makeText(app, tr("目标应用太多（{0} 个），只接管前 {1} 个；建议改用「自动识别」", uids.size, keep.size), android.widget.Toast.LENGTH_LONG).show() }
+        }
+        return keep
+    }
+
+    /** round5：各用户（主空间以外）已装应用，「指定 App」列分身用。[UserApps.kind] 见 [CloneUids.userKind] */
+    class UserApps(val id: Int, val kind: Int, val pkgs: List<String>)
+
+    /**
+     * 先问注入服务（shell / root 能跨用户查，MIUI 双开 999 等也在），再用 LauncherApps 补同一档案组的用户（工作资料、AOSP 克隆档案）。
+     * 注入服务没连上时只有后者。阻塞调用，别在主线程。
+     */
+    fun userApps(ctx: Context): List<UserApps> {
+        val me = myUserId()
+        val m = LinkedHashMap<Int, Pair<Int, LinkedHashSet<String>>>()
+        // 已授权但注入服务还没连上：连一下（最多等 4 s），MIUI 双开 999 这类不在档案组里的用户只有注入服务查得到
+        if (binder == null && shizukuGranted()) runCatching {
+            val l = java.util.concurrent.CountDownLatch(1)
+            ensureBound(ctx.applicationContext) { l.countDown() }
+            l.await(4, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        if (binder != null) runCatching {
+            call(InjectorService.TX_USER_APPS, { it.writeInt(me) }) { r ->
+                if (r.dataAvail() >= 8 && r.readInt() == InjectorService.USER_APPS_MAGIC) {
+                    repeat(r.readInt()) {
+                        val id = r.readInt(); val flags = r.readInt(); val type = r.readString(); val name = r.readString()
+                        val n = r.readInt(); val pk = LinkedHashSet<String>(); repeat(n) { r.readString()?.let { pk += it } }
+                        m[id] = CloneUids.userKind(id, me, flags, type, name) to pk
+                    }
+                }
+            }
+        }.onFailure { L.w("MicInjector 向注入服务查分身应用失败：${it.message}") }
+        runCatching {
+            val la = ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+            val um = ctx.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+            for (h in um.userProfiles) {
+                val id = h.hashCode(); if (id == me) continue
+                val type = if (android.os.Build.VERSION.SDK_INT >= 35) runCatching { la.getLauncherUserInfo(h)?.userType }.getOrNull() else null
+                val pk = la.getActivityList(null, h).map { it.applicationInfo.packageName }
+                val cur = m[id]
+                if (cur == null) m[id] = CloneUids.userKind(id, me, 0, type, null) to LinkedHashSet(pk)
+                else cur.second += pk
+            }
+        }.onFailure { L.w("MicInjector LauncherApps 查档案应用失败：${it.message}") }
+        return m.map { (id, v) -> UserApps(id, v.first, v.second.toList()) }
+    }
+
     /**
      * 装载 [wav] 并接管目标 App 的麦克风。目标开始录音时自动放，录音结束自动还原真麦克风。
      * 立即返回；结果走 [onPhase]。
      */
     fun inject(ctx: Context, wav: File, targetPkg: String, timeoutMs: Long = 60_000L) {
         val app = ctx.applicationContext
-        val pkgs = targetPkg.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
-        val uids = if (scopeAuto) IntArray(0) else pkgs.map { uidOf(app, it) }.filter { it >= 0 }.distinct().toIntArray()
+        val tg = resolveTargets(app, targetPkg)
+        val uids = if (scopeAuto) IntArray(0) else clampUids(app, tg.uids)
         if (uids.isEmpty() && !scopeAuto) { setPhase(Phase.ERROR, tr("没找到目标 App：{0}", targetPkg)); return }
         ensureBound(app) {
             Thread {
@@ -900,6 +994,7 @@ object MicInjector {
                     val loaded = loadPcm(raw)
                     raw.delete()
                     if (loaded <= 0) { setPhase(Phase.ERROR, tr("语音装载失败")); return@Thread }
+                    if (!scopeAuto) sendTargetUsers(tg.filter)
                     val err = arm(uids, timeoutMs, auto = true)
                     if (err != null) { setPhase(Phase.ERROR, err); return@Thread }
                     setPhase(Phase.WAITING, tr("已接管麦克风（{0} 个 App），现在去按住说话", uids.size))
@@ -920,11 +1015,13 @@ object MicInjector {
     /** 开始实时变声：真麦 → 变调 → 持续注入 [targetPkg]（逗号分隔多个）。[status] 回调运行状态文字。 */
     fun startLive(ctx: Context, targetPkg: String, semis: Float, source: Int, external: Boolean = false, primeMs: Int = 100, rvcInShell: Boolean = false, linkRx: Boolean = false, status: (String) -> Unit) {
         val app = ctx.applicationContext
-        val uids0 = targetPkg.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
-            .map { uidOf(app, it) }.filter { it >= 0 }.distinct().toIntArray().let { if (scopeAuto) IntArray(0) else it }
+        // round5：目标可带用户（包名@userId，按用户分别勾选分身）；旧配置的纯包名 = 主空间 + 所有分身
+        val tg = resolveTargets(app, targetPkg)
+        if (tg.missing.isNotEmpty() && !scopeAuto) L.i("MicInjector 目标里这些应用本机没装：${tg.missing.joinToString()}")
+        val uids0 = if (scopeAuto) IntArray(0) else tg.uids
         // round7 N12：系统应用（系统电话 com.android.phone / incallui 等 uid < 10000）注入接管不了，先在 App 侧过滤并给人话提示
-        val sys = uids0.filter { it < 10000 }
-        val uids = uids0.filter { it >= 10000 }.toIntArray()
+        val sys = uids0.filter { CloneUids.appId(it) < 10000 }
+        val uids = clampUids(app, uids0.filter { CloneUids.appId(it) >= 10000 }.toIntArray())
         if (sys.isNotEmpty()) L.w("MicInjector 目标里有系统应用 uid=${sys.joinToString()}（如系统电话），不能变声，已跳过")
         if (uids.isEmpty() && !scopeAuto) {
             val msg = if (sys.isNotEmpty()) tr("系统电话（运营商通话）等系统应用不能变声，只支持微信、QQ、游戏等网络语音") else tr("没找到目标 App：{0}", targetPkg)
@@ -952,10 +1049,11 @@ object MicInjector {
                 // 传音接收模式开关每次都下发（旧 shell 不认识就忽略），保证普通变声/AI 变声不会沿用上一次接收的设置
                 runCatching { call(InjectorService.TX_LINK, { it.writeInt(1); it.writeInt(if (linkRx) 1 else 0) }) { } }
                 selectSink()
+                if (!scopeAuto) sendTargetUsers(tg.filter)
                 val err = runCatching {
                     call(InjectorService.TX_LIVE_START, {
-                        it.writeInt(uids.size); uids.forEach { u -> it.writeInt(u) }
-                        it.writeFloat(semis); it.writeInt(source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0)); it.writeInt(if (external) 1 else 0); it.writeInt(primeMs); it.writeInt(if (rvcInShell) 1 else 0)
+                        // round5：头部（uid 列表 + semis / 录音源 / AI 标志）统一用 TargetWire 编码，注入端按 n 全部读掉
+                        TargetWire.writeLiveHead(ParcelWire(it), TargetWire.LiveHead(uids, semis, source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0), external, primeMs, rvcInShell))
                         writeTune(it)
                     }) { r -> r.readString() }
                 }.getOrElse { it.message ?: tr("调用失败") }
@@ -966,6 +1064,8 @@ object MicInjector {
                 recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false
                 latReset()
                 liveOn = true
+                if (muteCarry && android.os.SystemClock.elapsedRealtime() - muteCarryAt > 5000) muteCarry = false
+                if (muteCarry) { muteCarry = false; setMicMute(true)?.let { L.w("麦克风临时静音：重启变声后沿用失败（$it）") } ?: L.i("麦克风临时静音：内部重启变声，沿用静音") }
                 var lastBench = ""
                 setPhase(Phase.LIVE, tr("实时变声中"))
                 while (liveOn) {
@@ -973,13 +1073,14 @@ object MicInjector {
                     val kv = s.split("|").mapNotNull { p -> p.split("=", limit = 2).takeIf { it.size == 2 } }
                         .associate { it[0] to it[1] }
                     if (kv["phase"] != "LIVE") {
-                        liveOn = false; perfLine = ""; perfDetail = ""
+                        liveOn = false; micMuted = false; perfLine = ""; perfDetail = ""
                         val e = kv["err"].orEmpty()
                         main.post { status(if (e.isNotEmpty()) tr("已停止：{0}", e) else tr("已停止")) }
                         setPhase(if (e.isNotEmpty()) Phase.ERROR else Phase.IDLE, if (e.isNotEmpty()) e else tr("实时变声已停止"))
                         break
                     }
                     engGen = kv["gen"]?.toIntOrNull() ?: -1
+                    kv["muted"]?.let { micMuted = it == "1" }
                     engState = kv["eng"].orEmpty()
                     noteCorrupt(engState)
                     // round7 R1：注入进程报推理加载卡住（engineLock 30 s 无进展）→ 交给界面自动重启注入进程（每次变声只触发一次）
@@ -1124,7 +1225,7 @@ object MicInjector {
      * 阻塞调用，别在主线程。
      */
     fun recycleStuck(app: Context, why: String) {
-        liveOn = false; perfLine = ""; perfDetail = ""
+        liveOn = false; micMuted = false; perfLine = ""; perfDetail = ""
         val b = binder
         binder = null
         if (b != null && b !is InjectorService) exitInjector(b, why) else if (b is InjectorService) runCatching { val d = Parcel.obtain(); val r = Parcel.obtain(); try { b.transact(InjectorService.TX_DISARM, d, r, 0) } finally { d.recycle(); r.recycle() } }
@@ -1250,7 +1351,14 @@ object MicInjector {
             if (errSeq != ph0) return lastErr.ifEmpty { tr("注入服务启动失败") }
             if (System.nanoTime() > until) return tr("传模型超时")
         }
-        return err
+        return err?.let { modelDirHuman(it) }
+    }
+
+    /** round5：注入进程建不了 /data/local/tmp/micmask-models（以前界面只显示「ENOENT」）→ 换成人话，原文留在日志 */
+    fun modelDirHuman(err: String): String {
+        if (!ModelDirDiag.isModelDirError(err)) return err
+        L.w("MicInjector 注入服务的模型目录不可用：$err")
+        return tr("注入服务没法在手机的 /data/local/tmp 里建立模型文件夹，模型传不过去（不是导入的模型坏了）。请重启手机、重新激活 Shizuku 后再试，或改用 Root 模式；仍不行请导出日志反馈。详情：{0}", ModelDirDiag.extract(err))
     }
 
     /**
@@ -1463,6 +1571,23 @@ object MicInjector {
 
     fun stopSfx() { runCatching { call(InjectorService.TX_SFX_STOP) { } } }
 
+    /** round5：麦克风临时静音（注入进程把人声置零，注入通道、音效包 / 本地音频照常）。停止变声自动复位 */
+    @Volatile var micMuted = false
+    /** 内部重启变声时沿用的静音（下一次 startLive 成功后重新下发一次） */
+    @Volatile private var muteCarry = false
+    /** 只在 5 s 内重新开始时沿用（传音结束等内部停止后，用户隔一阵再开始不应仍是静音） */
+    @Volatile private var muteCarryAt = 0L
+    /** 设置静音；返回 null = 成功，否则失败原因（旧注入服务 / 未在变声） */
+    fun setMicMute(on: Boolean): String? {
+        if (!liveOn) return tr("未在变声")
+        val r = runCatching { call(InjectorService.TX_MIC_MUTE, { it.writeInt(1); it.writeInt(if (on) 1 else 0) }) { p ->
+            if (p.dataAvail() >= 8 && p.readInt() == InjectorService.MUTE_MAGIC) p.readInt() == 1 else null } }.getOrNull()
+        if (r == null) { L.w("麦克风临时静音：注入服务不支持（版本过旧）"); return tr("注入服务版本过旧，请先停止变声再开始") }
+        micMuted = r
+        L.i("麦克风临时静音 → ${if (r) "开" else "关"}")
+        return null
+    }
+
     fun setMonitor(on: Boolean) {
         if (!liveOn) return
         runCatching { call(InjectorService.TX_LIVE_MONITOR, { it.writeInt(if (on) 1 else 0) }) { } }
@@ -1482,7 +1607,10 @@ object MicInjector {
      * 内部切换（改设置后重启变声、传音等）不传 [app]，保留当前进程，避免每次都重载模型。
      */
     fun stopLive(app: Context? = null) {
-        liveOn = false; perfLine = ""; perfDetail = ""
+        // round5：内部重启（改设置后重启变声等，app == null）沿用静音，免得改个降噪就突然开麦；用户停止则复位
+        muteCarry = app == null && liveOn && micMuted
+        muteCarryAt = android.os.SystemClock.elapsedRealtime()
+        liveOn = false; micMuted = false; perfLine = ""; perfDetail = ""
         val b = binder
         val ok = b != null && runCatching { call(InjectorService.TX_DISARM) { }; true }.getOrDefault(false)
         setPhase(Phase.IDLE, tr("实时变声已停止，真麦克风已还原"))

@@ -65,6 +65,29 @@ class InjectorService : Binder {
     @Volatile private var sfxPos = 0
     @Volatile private var sfxGain = 1f
     @Volatile private var sfxLoop = false
+    /** round5：麦克风临时静音（悬浮窗开关）；muteG = 当前人声增益（渐变到 0 / 1，避免爆音） */
+    @Volatile private var micMuted = false
+    private var muteG = 1f
+    private fun setMicMute(on: Boolean, why: String) {
+        if (on == micMuted) return
+        micMuted = on
+        slog('I', "麦克风临时静音 → ${if (on) "开（人声置零，音效 / 本地音频照常送出）" else "关"}（$why）")
+    }
+    /** 人声置零（效果链之前调用）：目标增益 0 / 1，每个采样走 1/240（5 ms）渐变 */
+    private var zeroBuf = ShortArray(0)
+    private fun muteZeros(n: Int): ShortArray { if (zeroBuf.size < n) zeroBuf = ShortArray(n); return zeroBuf }
+    private fun applyMicMute(buf: FloatArray, n: Int) {
+        val target = if (micMuted) 0f else 1f
+        var g = muteG
+        if (g == target && target == 1f) return
+        if (g == target) { java.util.Arrays.fill(buf, 0, n, 0f); return }
+        val step = 1f / 240f
+        for (i in 0 until n) {
+            g = if (g < target) minOf(target, g + step) else maxOf(target, g - step)
+            buf[i] *= g
+        }
+        muteG = g
+    }
     /** 语音包混音：在效果链之后叠加（音乐/音效不吃变声效果），软限幅防爆 */
     private fun mixSfx(buf: FloatArray, n: Int) {
         val a = sfx ?: return
@@ -156,6 +179,23 @@ class InjectorService : Binder {
         const val TX_GUARD = 29
         /** 离线人声测速，只在没有实时音频会话时运行。 */
         const val TX_RVC_CALIBRATE = 30
+        /**
+         * 麦克风临时静音（round5，悬浮窗开关）：op(int) 1 = 设置 on(int)；0 = 查询 → 回 [MUTE_MAGIC] muted(int)。
+         * 只把采集到的人声置零（效果链之前，5 ms 渐变），注入通道照常跑，音效包 / 本地音频照常混进去；不重建注入规则。停止变声（DISARM）自动复位。
+         * 旧服务不认识这个事务码 → 应答为空，App 读不到 magic 即提示「注入服务版本过旧」。
+         */
+        const val TX_MIC_MUTE = 31
+        const val MUTE_MAGIC = 0x4D555431
+        /**
+         * 「指定 App」按用户过滤（round5）：在 TX_LIVE_START / TX_ARM 之前发，只对下一次 arm 生效。
+         * 请求 n(int) + n ×（appId(int) cnt(int) cnt × userId(int)），cnt = -1 表示该包不限用户（旧配置的纯包名，主空间 + 所有分身）。
+         * 没列出的 appId 也按不限用户处理。应答 [TARGET_USERS_MAGIC]。
+         */
+        const val TX_TARGET_USERS = 32
+        const val TARGET_USERS_MAGIC = 0x54555331
+        /** 列出各用户（主空间以外）的已装应用（round5，「指定 App」列分身）：应答 [USER_APPS_MAGIC] n(int) + n ×（userId(int) flags(int) type(String) name(String) pkgCount(int) pkgs…） */
+        const val TX_USER_APPS = 33
+        const val USER_APPS_MAGIC = 0x55415031
         /** round10：状态行提示「这些目标没接入进程内供音」的前缀（App 侧 MicInjector 按前缀翻译） */
         const val ZYG_HINT_PREFIX = "供音未接入："
         const val GUARD_MAGIC = 0x47524431
@@ -326,8 +366,9 @@ class InjectorService : Binder {
                     return true
                 }
                 TX_ARM -> {
-                    val n = data.readInt().coerceIn(0, 16)
-                    val uids = IntArray(n) { data.readInt() }
+                    // round5：按 n 把 uid 全部读掉（以前只读 16 个，多出的被当成后面的参数）
+                    val (uids, n) = TargetWire.readUids(ParcelWire(data))
+                    if (n > uids.size) slog('W', "目标 uid $n 个，超过上限 ${TargetWire.MAX}，只接管前 ${uids.size} 个")
                     val auto = data.readInt() != 0
                     val tmo = data.readLong()
                     val err = arm(uids, auto, tmo)
@@ -395,17 +436,19 @@ class InjectorService : Binder {
                     return true
                 }
                 TX_LIVE_START -> {
-                    val n = data.readInt().coerceIn(0, 16)
-                    val uids = IntArray(n) { data.readInt() }
-                    liveSemis = data.readFloat()
-                    val srcRaw = data.readInt()
+                    // round5：目标 uid 按 n 全部读掉（上限 TargetWire.MAX），之后的 semis / 录音源 / AI 标志不再错位
+                    val head = TargetWire.readLiveHead(ParcelWire(data))
+                    val uids = head.uids
+                    if (head.uidsSent > uids.size) slog('W', "目标 uid ${head.uidsSent} 个，超过上限 ${TargetWire.MAX}，只接管前 ${uids.size} 个")
+                    liveSemis = head.semis
+                    val srcRaw = head.source
                     liveSource = srcRaw and 0xffff
                     recCompat = (srcRaw and REC_COMPAT_FLAG) != 0
-                    liveExternal = data.dataAvail() >= 4 && data.readInt() == 1
-                    val primeReq = if (data.dataAvail() >= 4) data.readInt().coerceIn(20, 1500) else 100
+                    liveExternal = head.external
+                    val primeReq = head.primeMs.coerceIn(20, 1500)
                     // 传音接收：音源是远端音频，不沿用 AI 引擎定档的预缓冲（tierPrimeMs 可能是上一次 AI 变声留下的 330 ms+）
                     livePrimeMs = if (linkRx) primeReq else maxOf(primeReq, tierPrimeMs)
-                    val rvcHere = data.dataAvail() >= 4 && data.readInt() == 1
+                    val rvcHere = head.rvcHere
                     liveRvcHere = rvcHere
                     if (data.dataAvail() >= 16) readTune(data)
                     micRing.clear(); outRing.clear()
@@ -439,7 +482,9 @@ class InjectorService : Binder {
                     return true
                 }
                 TX_LIVE_MODELS -> {
-                    val n = data.readInt().coerceIn(0, 16)
+                    // round5：先确认模型目录能用（建不了时报带 errno 的原因，不再等到 open .part 才报 ENOENT）
+                    checkModelDir("传模型")?.let { throw java.io.IOException(ModelDirDiag.TAG + it) }
+                    val n = data.readInt().coerceIn(0, 64)
                     val got = ArrayList<String>()
                     // 换音色时合成器整套换掉：上一个音色多出来的档位不能留着参与测速
                     val oldSynth = models.filterKeys { it.contains("_stream") }.mapValues { it.value.absolutePath }
@@ -464,7 +509,7 @@ class InjectorService : Binder {
                                 val same = dst.length() == size && (name.contains("_stream") ||
                                     sampleCrc(ch, size) == dst.takeIf { it.exists() }?.let { f -> java.io.RandomAccessFile(f, "r").use { sampleCrc(it.channel, size) } })
                                 if (!same) {
-                                    dir.mkdirs()
+                                    if (!dir.mkdirs() && !dir.isDirectory) throw java.io.IOException(ModelDirDiag.TAG + "${dir.path}：建不了子目录（" + ModelDirDiag.kindName(pathKind(dir.path).first) + "）")
                                     val t0 = System.currentTimeMillis()
                                     val tmpF = java.io.File(dir, "$name.part")
                                     ch.position(0)
@@ -522,6 +567,35 @@ class InjectorService : Binder {
                     }
                     reply?.writeNoException()
                     reply?.writeString(r)
+                    return true
+                }
+                TX_MIC_MUTE -> {
+                    val op = data.readInt()
+                    if (op == 1) setMicMute(data.readInt() == 1, "App")
+                    reply?.writeNoException()
+                    reply?.writeInt(MUTE_MAGIC)
+                    reply?.writeInt(if (micMuted) 1 else 0)
+                    return true
+                }
+                TX_TARGET_USERS -> {
+                    val n = data.readInt().coerceIn(0, 256)
+                    val m = HashMap<Int, Set<Int>?>()
+                    repeat(n) {
+                        val aid = data.readInt(); val c = data.readInt()
+                        m[aid] = if (c < 0) null else (0 until c.coerceAtMost(64)).map { data.readInt() }.toSet()
+                    }
+                    pendingUserFilter = m
+                    reply?.writeNoException()
+                    reply?.writeInt(TARGET_USERS_MAGIC)
+                    return true
+                }
+                TX_USER_APPS -> {
+                    val me = data.readInt()
+                    val list = runCatching { userApps(me) }.getOrElse { slog('W', "列分身应用失败：${describe(it)}"); emptyList() }
+                    reply?.writeNoException()
+                    reply?.writeInt(USER_APPS_MAGIC)
+                    reply?.writeInt(list.size)
+                    list.forEach { u -> reply?.writeInt(u.id); reply?.writeInt(u.flags); reply?.writeString(u.type); reply?.writeString(u.name); reply?.writeInt(u.pkgs.size); u.pkgs.forEach { reply?.writeString(it) } }
                     return true
                 }
                 TX_RVC_CALIBRATE -> {
@@ -706,7 +780,7 @@ class InjectorService : Binder {
     private fun arm(uids: IntArray, auto: Boolean, tmo: Long, live: Boolean = false): String? {
         disarm("re-arm")
         // round7 N12：系统应用（系统电话 com.android.phone uid 1001 等）不能被注入接管，给人话提示（App 侧已先过滤）
-        if (uids.any { it < 10000 }) return "目标里有系统应用（uid ${uids.filter { it < 10000 }.joinToString()}，如系统电话），不能变声：只支持微信、QQ、游戏等网络语音"
+        if (uids.any { CloneUids.appId(it) < 10000 }) return "目标里有系统应用（uid ${uids.filter { CloneUids.appId(it) < 10000 }.joinToString()}，如系统电话），不能变声：只支持微信、QQ、游戏等网络语音"
         if (Build.VERSION.SDK_INT < 29) return "需要 Android 10 及以上"
         // 进程内供音：不注册 AudioPolicy，也就不需要 MODIFY_AUDIO_ROUTING；共享通道打不开就回退 AudioPolicy（日志写原因）
         var shm = false
@@ -718,7 +792,9 @@ class InjectorService : Binder {
         if (!shm && !hasRoutingPermission()) return "当前 ROM 的 shell 没有 MODIFY_AUDIO_ROUTING 权限"
         val c = shellCtx ?: return "服务没有拿到 Context（Shizuku 版本过低？）"
         val audioManager = am ?: return "AudioManager 不可用"
-        // 指定 App：把目标包在分身用户（MIUI 双开 999、克隆档案等）下的 uid 一并加进规则
+        // round5：App 在本次 arm 前发来的用户过滤（按用户分别勾选）；没发 = 不限用户（旧 App / 旧配置）
+        targetUserFilter = pendingUserFilter ?: emptyMap(); pendingUserFilter = null
+        // 指定 App：把目标包在分身用户（MIUI 双开 999、克隆档案等）下的 uid 一并加进规则（只加勾选了的用户）
         @Suppress("NAME_SHADOWING") val uids = expandCloneUids(uids)
 
         armGen++; cycling = false
@@ -1091,6 +1167,59 @@ class InjectorService : Binder {
         ?: runCatching { shellCtx?.packageManager?.getNameForUid(u)?.substringBefore(':') }.getOrNull()?.takeIf { it.isNotEmpty() }
         ?: targetAppPkgs[CloneUids.appId(u)].orEmpty()
 
+    // ---- round5：「指定 App」按用户分别勾选
+    /** App 下次 arm 前发来的用户过滤（appId → 允许的 userId；null = 不限） */
+    @Volatile private var pendingUserFilter: Map<Int, Set<Int>?>? = null
+    /** 本次变声生效的用户过滤（arm 时从 pendingUserFilter 取走；没收到 = 空表 = 全部不限，与旧 App 一致） */
+    @Volatile private var targetUserFilter: Map<Int, Set<Int>?> = emptyMap()
+
+    class UserApps(val id: Int, val flags: Int, val type: String, val name: String, val pkgs: List<String>)
+
+    /**
+     * 列出 [me]（App 所在用户）以外各用户已装的应用，给「指定 App」列分身用。
+     * 用户：UserManager.getUsers（隐藏 API，shell / root 有 MANAGE_USERS）→ 不行时 `pm list users`；
+     * 应用：PackageManager.getInstalledPackagesAsUser（隐藏 API，需 INTERACT_ACROSS_USERS）→ 不行时 `pm list packages --user N`。
+     */
+    private fun userApps(me: Int): List<UserApps> {
+        val c = shellCtx ?: ctx ?: return emptyList()
+        val infos = LinkedHashMap<Int, Triple<Int, String, String>>()   // id → (flags, type, name)
+        runCatching {
+            val um = c.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+            (android.os.UserManager::class.java.getMethod("getUsers").invoke(um) as List<*>).forEach { ui ->
+                if (ui == null) return@forEach
+                val k = ui.javaClass
+                val id = k.getField("id").getInt(ui)
+                val flags = runCatching { k.getField("flags").getInt(ui) }.getOrDefault(0)
+                val type = runCatching { k.getField("userType").get(ui) as? String }.getOrNull().orEmpty()
+                val name = runCatching { k.getField("name").get(ui) as? String }.getOrNull().orEmpty()
+                infos[id] = Triple(flags, type, name)
+            }
+        }
+        val me0 = Process.myUid()
+        if (infos.size <= 1 && (me0 == 0 || me0 == 2000)) runCatching {
+            val p = ProcessBuilder("pm", "list", "users").redirectErrorStream(true).start()
+            val txt = p.inputStream.bufferedReader().readText(); p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            CloneUids.parsePmUserInfos(txt).forEach { (id, name, flags) -> if (id !in infos) infos[id] = Triple(flags, "", name) }
+        }
+        if (infos.isEmpty()) runCatching { listUserIds(c).first.forEach { infos[it] = Triple(0, "", "") } }
+        val out = ArrayList<UserApps>()
+        val PM = android.content.pm.PackageManager::class.java
+        for ((id, inf) in infos) {
+            if (id == me) continue
+            val pk = runCatching {
+                @Suppress("UNCHECKED_CAST")
+                (PM.getMethod("getInstalledPackagesAsUser", Integer.TYPE, Integer.TYPE).invoke(c.packageManager, 0, id) as List<android.content.pm.PackageInfo>).map { it.packageName }
+            }.getOrNull() ?: if (me0 == 0 || me0 == 2000) runCatching {
+                val p = ProcessBuilder("pm", "list", "packages", "--user", id.toString()).redirectErrorStream(true).start()
+                val txt = p.inputStream.bufferedReader().readText(); p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+                txt.lineSequence().filter { it.startsWith("package:") }.map { it.removePrefix("package:").trim() }.toList()
+            }.getOrNull() else null
+            out += UserApps(id, inf.first, inf.second, inf.third, pk.orEmpty())
+        }
+        slog('I', "列分身应用：" + out.joinToString("；") { "用户 ${it.id}（${it.name.ifEmpty { "?" }} type=${it.type.ifEmpty { "-" }} flags=0x${Integer.toHexString(it.flags)}）${it.pkgs.size} 个" }.ifEmpty { "除主空间外没有其他用户" })
+        return out
+    }
+
     // ---- 指定 App 覆盖应用分身（12-15）：AudioMixingRule 按 uid 精确匹配，分身用户下同一个包是另一个 uid
     /** 自己的 uid（注入进程 / 录音身份 / MicMask App），分身判定时排除 */
     private fun selfUids(): Set<Int> = setOf(Process.myUid(), ShellAudioRecord.REC_UID, callerUid).filter { it >= 0 }.toSet()
@@ -1177,13 +1306,16 @@ class InjectorService : Binder {
             if (pkg == null) { lines += "uid $u（查不到包名，不扩展）"; continue }
             pkgs[aid] = pkg
             val mine = LinkedHashSet<Int>(); mine += u
+            val allow = targetUserFilter[aid]
             for (usr in users) {
                 if (usr == CloneUids.userId(u)) continue
+                if (allow != null && usr !in allow) continue   // round5：没勾选的用户不加
                 val x = runCatching { uidInUser(c, pkg, usr, aid, why) }.getOrNull() ?: continue
                 if (CloneUids.appId(x) == aid) mine += x   // appId 不同 = 别的东西，不加
             }
             all += mine
-            lines += CloneUids.line(if (names.size > 1) "$pkg(共享 uid：${names.joinToString("/")})" else pkg, mine)
+            lines += CloneUids.line(if (names.size > 1) "$pkg(共享 uid：${names.joinToString("/")})" else pkg, mine) +
+                (if (allow != null) "（只限用户 ${allow.sorted().joinToString(",")}）" else "（不限用户）")
         }
         targetAppPkgs = pkgs
         val res = CloneUids.merge(uids, all)
@@ -1208,7 +1340,7 @@ class InjectorService : Binder {
         val self = selfUids()
         val cur = targetUids
         val found = list.mapNotNull { runCatching { gu.invoke(it) as Int }.getOrNull() }
-            .filter { CloneUids.isNewClone(it, cur, ids.keys, self) }.distinct()
+            .filter { CloneUids.isNewClone(it, cur, ids.keys, self) && CloneUids.allowed(it, targetUserFilter) }.distinct()
         if (found.isEmpty()) return
         val add = found.take(CloneUids.MAX_RUNTIME_ADDS - cloneAdds)
         cloneAdds += add.size
@@ -1484,6 +1616,7 @@ class InjectorService : Binder {
         val pkg = pkg0 ?: "com.taocrypt.micmask"
         slog('I', "注入进程启动：pid=${Process.myPid()} uid=${Process.myUid()}")
         // callfail 诊断：登记本进程（正常自清理退出时删）、stdout/stderr 落文件、Java 未捕获异常落文件
+        checkModelDir("注入进程启动")
         InjectorGuard.markStart()
         slog('I', "注入进程 stdio：${InjectorGuard.redirectStdio()}")
         installCrashHandler()
@@ -1675,6 +1808,65 @@ class InjectorService : Binder {
     /** shell 进程：/data/local/tmp/micmask-models；系统权限模式（App 进程）写不了那里，改用 App 的 no_backup 目录 */
     private val MODEL_DIR: String get() =
         if (inApp && ctx != null) java.io.File(ctx.noBackupFilesDir, "injector-models").absolutePath else "/data/local/tmp/micmask-models"
+    // ---- round5：模型目录自检（12-10 vivo V2307A：建不了目录，传模型时才报 ENOENT）
+    @Volatile private var modelDirErr: String? = null
+
+    /** lstat 看路径是什么：类型 + 软链接目标 / 错误名 */
+    private fun pathKind(p: String): Pair<ModelDirDiag.Kind, String?> = try {
+        val m = android.system.Os.lstat(p).st_mode
+        when {
+            android.system.OsConstants.S_ISDIR(m) -> ModelDirDiag.Kind.DIR to null
+            android.system.OsConstants.S_ISLNK(m) -> {
+                val t = runCatching { android.system.Os.readlink(p) }.getOrNull()
+                (if (java.io.File(p).exists()) ModelDirDiag.Kind.LINK_OK else ModelDirDiag.Kind.LINK_DANGLING) to t
+            }
+            android.system.OsConstants.S_ISREG(m) -> ModelDirDiag.Kind.FILE to null
+            else -> ModelDirDiag.Kind.OTHER to null
+        }
+    } catch (e: android.system.ErrnoException) {
+        if (e.errno == android.system.OsConstants.ENOENT) ModelDirDiag.Kind.MISSING to null
+        else ModelDirDiag.Kind.UNKNOWN to (android.system.OsConstants.errnoName(e.errno) ?: "errno ${e.errno}")
+    }
+
+    private fun errnoOf(t: Throwable): String = (generateSequence(t) { it.cause }.firstOrNull { it is android.system.ErrnoException } as? android.system.ErrnoException)
+        ?.let { android.system.OsConstants.errnoName(it.errno) ?: "errno ${it.errno}" } ?: "${t.javaClass.simpleName}: ${t.message}"
+
+    /** 目录里真能建文件（canWrite 对 shell 不可靠，实测写一下） */
+    private fun dirWritable(p: String): String? = try {
+        val f = java.io.File(p, ".mm_wtest_${Process.myPid()}")
+        java.io.FileOutputStream(f).use { it.write(1) }; f.delete(); null
+    } catch (t: Throwable) { errnoOf(t) }
+
+    /**
+     * 检查 / 修复 shell 的模型目录：不存在就建；失效软链接、普通文件删掉重建；建不了 / 写不了返回带 errno、路径类型的说明（同时写日志）。
+     * 系统权限模式（App 进程里的 no_backup 目录）不查。结果存 [modelDirErr]，状态里 mdir= 回报 App。
+     */
+    private fun checkModelDir(why: String): String? {
+        if (inApp) return null
+        val path = MODEL_DIR
+        val (k, link) = pathKind(path)
+        val parent = pathKind("/data/local/tmp").first
+        val wErr = if (k == ModelDirDiag.Kind.DIR || k == ModelDirDiag.Kind.LINK_OK) dirWritable(path) else null
+        var err: String? = null
+        when (ModelDirDiag.action(k, wErr == null)) {
+            ModelDirDiag.Action.OK -> {}
+            ModelDirDiag.Action.FAIL -> err = ModelDirDiag.detail(path, k, parent, wErr ?: link, Process.myUid(), if (k == ModelDirDiag.Kind.LINK_OK) link else null)
+            else -> {
+                val remove = ModelDirDiag.action(k, false) == ModelDirDiag.Action.REMOVE_AND_MKDIR
+                val e = runCatching {
+                    if (remove) android.system.Os.remove(path)
+                    android.system.Os.mkdir(path, "771".toInt(8))
+                }.exceptionOrNull()?.let { errnoOf(it) } ?: dirWritable(path)
+                if (e == null) slog('I', "模型目录：$path ${ModelDirDiag.kindName(k)}${link?.let { " → $it" } ?: ""}，已${if (remove) "删除并" else ""}重建（$why）")
+                else err = ModelDirDiag.detail(path, k, parent, e, Process.myUid(), link)
+            }
+        }
+        if (err != null) slog('E', "模型目录不可用（$why）：$err")
+        else if (modelDirErr != null) slog('I', "模型目录已恢复可用（$why）")
+        modelDirErr = err
+        return err
+    }
+
     /** 抽样指纹：在 1/4、1/2、3/4 和末尾各读 64KB 算 CRC32（不移动流位置），用来识别大小相同的不同模型 */
     private fun sampleCrc(ch: java.nio.channels.FileChannel, size: Long): Long {
         val crc = java.util.zip.CRC32(); val buf = java.nio.ByteBuffer.allocate(64 * 1024)
@@ -4336,6 +4528,7 @@ class InjectorService : Binder {
                     }
                     lastExt = fxBuf[hop - 1]
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
+                    applyMicMute(fxBuf, hop)
                     fx.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop)
                     for (i in 0 until hop) {
                         var v = (fxBuf[i] * 32767f).toInt().coerceIn(-32768, 32767)
@@ -4345,7 +4538,7 @@ class InjectorService : Binder {
                         val o = i * FRAME_BYTES
                         outBytes[o] = lo; outBytes[o + 1] = hi; outBytes[o + 2] = lo; outBytes[o + 3] = hi
                     }
-                    if (linkTap) linkRing.write(if (linkTapMic) mic else tapBuf, 0, hop)
+                    if (linkTap) linkRing.write(if (linkTapMic && micMuted) muteZeros(hop) else if (linkTapMic) mic else tapBuf, 0, hop)
                     val tw0 = System.nanoTime()
                     if (!writeOutLive(outBytes, tapBuf)) break
                     wrMax = maxOf(wrMax, System.nanoTime() - tw0)
@@ -4373,6 +4566,7 @@ class InjectorService : Binder {
                     val x = mic[i] / 32768f
                     fxBuf[i] = if (ratio == 1f) x else shifter.process(x, ratio)
                 }
+                applyMicMute(fxBuf, hop)
                 fx.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop)
                 for (i in 0 until hop) {
                     val y = fxBuf[i]
@@ -4970,6 +5164,8 @@ class InjectorService : Binder {
         setMonitor(false)
         synchronized(capLock) { capturePreview?.finish("cancelled"); capturePreview = null; previewOrigin = null }
         sfx = null
+        if (micMuted) setMicMute(false, "停止变声自动复位")
+        muteG = 1f
         slog('I', "DISARM ($why)")
         clearSessionTier("停止变声")
         micHint = ""
@@ -5132,6 +5328,8 @@ class InjectorService : Binder {
             "echo=${if (echoFlag) 1 else 0}",
             "slow=${slowApps.statusValue()}",
             "note=${outHint.ifEmpty { if (tuneFocus != 0 && liveExternal) focus.note else "" }.ifEmpty { engine?.tierNote.orEmpty() }}",
+            "muted=${if (micMuted) 1 else 0}",
+            "mdir=${modelDirErr.orEmpty().replace('|', '/')}",
             "err=$lastError",
         ).joinToString("|")
     }

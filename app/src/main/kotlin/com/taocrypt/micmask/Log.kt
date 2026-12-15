@@ -124,6 +124,22 @@ object L {
         }
     }
 
+    /**
+     * 后台被系统重建的服务（悬浮窗等）记一行，不开新会话：已 init 过就照常写；否则追加到最新一份会话日志末尾，
+     * 没有任何日志文件时只写 logcat。不新建文件、不轮转删除，免得每次重建都挤掉一个日志保留名额（round5）。
+     */
+    fun note(ctx: Context, msg: String) {
+        if (!enabled) return
+        if (dir != null) { i(msg); return }
+        Log.i(TAG, msg)
+        runCatching {
+            val d = File(ctx.applicationContext.filesDir, "logs")
+            val f = d.listFiles()?.filter { it.name.endsWith(".log") }?.maxByOrNull { it.lastModified() } ?: return
+            if (f.length() > MAX_FILE) return
+            FileWriter(f, true).use { w -> w.write("${tsFmt.get()!!.format(Date())} I [${Thread.currentThread().name}] {系统} $msg（pid ${Process.myPid()}）\n") }
+        }
+    }
+
     private fun importanceName(i: Int) = when {
         i <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND -> "前台"
         i <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE -> "前台服务"
@@ -162,7 +178,7 @@ object L {
         val pi = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
         val soc = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
         val ort = runCatching { ai.onnxruntime.OrtEnvironment.getEnvironment().version }.getOrDefault("?")
-        return "===== 会话开始 ===== app=${pi?.versionName}(${pi?.longVersionCode}) " +
+        return "===== 会话开始 ===== app=${pi?.versionName}(${pi?.let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) }}) " +
             "device=${Build.MANUFACTURER} ${Build.MODEL} soc=$soc cores=${Runtime.getRuntime().availableProcessors()} " +
             "android=${Build.VERSION.RELEASE}(api ${Build.VERSION.SDK_INT}) abi=${Build.SUPPORTED_ABIS.joinToString(",")} " +
             "ram=${Runtime.getRuntime().maxMemory() shr 20}MB ort=$ort pid=${Process.myPid()}"
@@ -305,7 +321,7 @@ object L {
                 "AudioFlinger", "AudioPolicy", "AudioRecord", "AudioService", "AudioDeviceBroker", "AudioSystem", "APM_", "audio_hw", "BtHelper", "[Bb]luetooth.*([Ss]co|SCO|[Hh]fp|HFP|[Hh]eadset|LeAudio|LE_AUDIO)",
                 "ActivityManager", "lmkd", "LowMemoryKiller", "ApplicationExitInfo")
             // 进程内供音白名单里的包名（只留合法包名字符；点转义）
-            inj.zygTargets.filter { t -> t.isNotEmpty() && t.all { it.isLetterOrDigit() || it == '.' || it == '_' } }.take(30).forEach { keys += it.replace(".", "\\.") }
+            com.taocrypt.micmask.inject.TargetSpec.pkgs(inj.zygTargets).filter { t -> t.isNotEmpty() && t.all { it.isLetterOrDigit() || it == '.' || it == '_' } }.take(30).forEach { keys += it.replace(".", "\\.") }
             val pat = keys.joinToString("|")
             inj.shellCmd("logcat -d -b main -b system -b crash -v threadtime -t 30000 | grep -E '$pat' | tail -n 4000")
         }.getOrElse { "ERR ${it.message}" }
