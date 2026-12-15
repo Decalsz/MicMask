@@ -211,6 +211,11 @@ class InjectorService : Binder {
     @Volatile private var worker: Thread? = null
     @Volatile private var running = false
     @Volatile private var targetUids = IntArray(0)
+    /** 「指定 App」目标的 appId → 包名（含分身：同一包在各用户下 appId 相同）；录音中发现新分身 uid、分身 uid 反查包名用 */
+    @Volatile private var targetAppPkgs: Map<Int, String> = emptyMap()
+    /** 本次变声录音中才发现、补进规则的分身 uid 个数（上限 CloneUids.MAX_RUNTIME_ADDS） */
+    @Volatile private var cloneAdds = 0
+    @Volatile private var cloneChkNs = 0L
     @Volatile private var baseRecCount = 0
     @Volatile private var trigger = ""
     @Volatile private var autoStart = true
@@ -702,6 +707,8 @@ class InjectorService : Binder {
         if (!shm && !hasRoutingPermission()) return "当前 ROM 的 shell 没有 MODIFY_AUDIO_ROUTING 权限"
         val c = shellCtx ?: return "服务没有拿到 Context（Shizuku 版本过低？）"
         val audioManager = am ?: return "AudioManager 不可用"
+        // 指定 App：把目标包在分身用户（MIUI 双开 999、克隆档案等）下的 uid 一并加进规则
+        @Suppress("NAME_SHADOWING") val uids = expandCloneUids(uids)
 
         armGen++; cycling = false
         if (shm) {
@@ -871,6 +878,7 @@ class InjectorService : Binder {
                 val now = System.currentTimeMillis()
                 if (now - lastPoll >= 80) {
                     lastPoll = now
+                    runCatching { cloneCheck() }
                     val was = recording
                     recording = isTargetRecording()
                     if (recording) targetSeenRecording = true
@@ -1067,9 +1075,141 @@ class InjectorService : Binder {
         slog('I', "换源：用户清除换源记录（$MODEL_DIR）：$msg")
         return msg
     }
-    /** 目标 uid → 包名（先看录音会话，再问 PackageManager） */
+    /** 目标 uid → 包名（先看录音会话，再问 PackageManager，最后按 appId 认分身） */
     private fun pkgOfUid(u: Int): String = recordingTargets().firstOrNull { it.first == u }?.second?.takeIf { it.isNotEmpty() }
-        ?: runCatching { shellCtx?.packageManager?.getNameForUid(u)?.substringBefore(':') }.getOrNull().orEmpty()
+        ?: runCatching { shellCtx?.packageManager?.getNameForUid(u)?.substringBefore(':') }.getOrNull()?.takeIf { it.isNotEmpty() }
+        ?: targetAppPkgs[CloneUids.appId(u)].orEmpty()
+
+    // ---- 指定 App 覆盖应用分身（12-15）：AudioMixingRule 按 uid 精确匹配，分身用户下同一个包是另一个 uid
+    /** 自己的 uid（注入进程 / 录音身份 / MicMask App），分身判定时排除 */
+    private fun selfUids(): Set<Int> = setOf(Process.myUid(), ShellAudioRecord.REC_UID, callerUid).filter { it >= 0 }.toSet()
+
+    /**
+     * 本机所有用户 id（含 MIUI 双开 999、克隆档案、工作资料等）。依次试：UserManager.getUserHandles / getUsers（隐藏 API，
+     * shell / root 有 MANAGE_USERS）→ getUserProfiles（公开 API，同一档案组）→ 前两种都只拿到主用户时在 shell / root 下跑 `pm list users`。
+     * 返回值和取得方式（日志用）。
+     */
+    private fun listUserIds(c: Context): Pair<List<Int>, String> {
+        val out = LinkedHashSet<Int>(); val how = ArrayList<String>()
+        val um = runCatching { c.getSystemService(Context.USER_SERVICE) as? android.os.UserManager }.getOrNull()
+        if (um != null) {
+            runCatching {
+                @Suppress("UNCHECKED_CAST")
+                val l = android.os.UserManager::class.java.getMethod("getUserHandles", java.lang.Boolean.TYPE).invoke(um, true) as List<android.os.UserHandle>
+                l.forEach { out += it.hashCode() }   // UserHandle.hashCode() == getIdentifier()
+                if (l.isNotEmpty()) how += "getUserHandles"
+            }
+            if (out.size <= 1) runCatching {
+                val l = android.os.UserManager::class.java.getMethod("getUsers").invoke(um) as List<*>
+                l.forEach { ui -> ui?.javaClass?.getField("id")?.getInt(ui)?.let { out += it } }
+                if (l.isNotEmpty()) how += "getUsers"
+            }
+            runCatching {
+                val l = um.userProfiles
+                val n = out.size
+                l.forEach { out += it.hashCode() }
+                if (out.size > n || how.isEmpty()) how += "getUserProfiles"
+            }
+        }
+        val me = Process.myUid()
+        if (out.size <= 1 && (me == 0 || me == 2000)) runCatching {
+            val p = ProcessBuilder("pm", "list", "users").redirectErrorStream(true).start()
+            val txt = p.inputStream.bufferedReader().readText()
+            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            val l = CloneUids.parsePmUsers(txt)
+            if (l.isNotEmpty()) { out += l; how += "pm list users" }
+        }
+        if (out.isEmpty()) out += CloneUids.userId(callerUid.coerceAtLeast(0))
+        return out.toList() to how.joinToString("+").ifEmpty { "无" }
+    }
+
+    /** 包 [pkg] 在用户 [userId] 下的 uid；没装 / 查不到返回 null。[why] 记查不到的原因（日志用） */
+    private fun uidInUser(c: Context, pkg: String, userId: Int, appId: Int, why: MutableList<String>): Int? {
+        val pm = c.packageManager
+        val PM = android.content.pm.PackageManager::class.java
+        val r = runCatching {
+            runCatching { PM.getMethod("getPackageUidAsUser", String::class.java, Integer.TYPE, Integer.TYPE).invoke(pm, pkg, 0, userId) as Int }
+                .getOrElse { e -> if (e is NoSuchMethodException) PM.getMethod("getPackageUidAsUser", String::class.java, Integer.TYPE).invoke(pm, pkg, userId) as Int else throw e }
+        }
+        r.getOrNull()?.let { return it }
+        val e = r.exceptionOrNull().let { if (it is java.lang.reflect.InvocationTargetException) it.targetException ?: it else it }
+        if (e is android.content.pm.PackageManager.NameNotFoundException) return null   // 该用户下没装
+        // 没有跨用户权限（系统权限模式的 priv-app 没有 INTERACT_ACROSS_USERS）：同档案组的用户用 LauncherApps 确认已安装
+        val ok = runCatching {
+            val la = c.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+            la.isPackageEnabled(pkg, android.os.UserHandle.getUserHandleForUid(CloneUids.uidOf(userId, appId)))
+        }
+        if (ok.getOrNull() == true) return CloneUids.uidOf(userId, appId)
+        why += "用户 $userId：${e?.javaClass?.simpleName ?: "?"}${if (ok.isFailure) "/LauncherApps ${ok.exceptionOrNull()?.javaClass?.simpleName}" else ""}"
+        return null
+    }
+
+    /**
+     * 「指定 App」：把每个目标包在所有用户下的 uid 都加进来（只加该用户下确实装了的），日志逐包写「注入目标：包名 → uid a,b」。
+     * 自动识别范围（uids 为空）原样返回。MicMask 自己 / 本机试听占位 uid 不扩展。
+     */
+    private fun expandCloneUids(uids: IntArray): IntArray {
+        cloneAdds = 0; cloneChkNs = 0L
+        if (uids.isEmpty()) { targetAppPkgs = emptyMap(); return uids }
+        val c = shellCtx ?: ctx ?: run { targetAppPkgs = emptyMap(); return uids }
+        val t0 = System.nanoTime()
+        val self = selfUids().map { CloneUids.appId(it) }.toSet()
+        val (users, how) = runCatching { listUserIds(c) }.getOrElse { listOf(0) to "失败：${describe(it)}" }
+        val pkgs = HashMap<Int, String>()
+        val all = ArrayList<Int>(); uids.forEach { all += it }
+        val lines = ArrayList<String>(); val why = ArrayList<String>()
+        for (u in uids) {
+            val aid = CloneUids.appId(u)
+            if (!CloneUids.isAppUid(u) || aid in self || u == Process.LAST_APPLICATION_UID) { lines += "uid $u（不扩展）"; continue }
+            val names = runCatching { c.packageManager.getPackagesForUid(u)?.toList() }.getOrNull().orEmpty()
+            val pkg = names.firstOrNull()
+            if (pkg == null) { lines += "uid $u（查不到包名，不扩展）"; continue }
+            pkgs[aid] = pkg
+            val mine = LinkedHashSet<Int>(); mine += u
+            for (usr in users) {
+                if (usr == CloneUids.userId(u)) continue
+                val x = runCatching { uidInUser(c, pkg, usr, aid, why) }.getOrNull() ?: continue
+                if (CloneUids.appId(x) == aid) mine += x   // appId 不同 = 别的东西，不加
+            }
+            all += mine
+            lines += CloneUids.line(if (names.size > 1) "$pkg(共享 uid：${names.joinToString("/")})" else pkg, mine)
+        }
+        targetAppPkgs = pkgs
+        val res = CloneUids.merge(uids, all)
+        slog('I', "注入目标：" + lines.joinToString("；") + "（用户 ${users.joinToString(",")}，取自 $how，${(System.nanoTime() - t0) / 1_000_000}ms）" +
+            (if (why.isNotEmpty()) "；查不到：${why.take(4).joinToString("、")}" else ""))
+        return res
+    }
+
+    /**
+     * 录音中发现分身 uid（变声开始后才建的分身用户、开始时没枚举到的用户）：appId 与目标相同、uid 不在规则里 →
+     * 补进 targetUids，AudioPolicy 注入时快速重新接管一次（先建新策略再撤旧的）。每 600 ms 最多查一次，每次变声最多补 8 个。
+     */
+    private fun cloneCheck() {
+        if (scopeAll || !running || cycling) return
+        val ids = targetAppPkgs
+        if (ids.isEmpty() || cloneAdds >= CloneUids.MAX_RUNTIME_ADDS) return
+        val now = System.nanoTime()
+        if (now - cloneChkNs < 600_000_000L) return
+        cloneChkNs = now
+        val list = runCatching { am?.activeRecordingConfigurations }.getOrNull() ?: return
+        val gu = runCatching { android.media.AudioRecordingConfiguration::class.java.getMethod("getClientUid") }.getOrNull() ?: return
+        val self = selfUids()
+        val cur = targetUids
+        val found = list.mapNotNull { runCatching { gu.invoke(it) as Int }.getOrNull() }
+            .filter { CloneUids.isNewClone(it, cur, ids.keys, self) }.distinct()
+        if (found.isEmpty()) return
+        val add = found.take(CloneUids.MAX_RUNTIME_ADDS - cloneAdds)
+        cloneAdds += add.size
+        targetUids = CloneUids.merge(cur, add)
+        val desc = add.joinToString("、") { "${ids[CloneUids.appId(it)]}(uid $it，用户 ${CloneUids.userId(it)})" }
+        if (shmActive || policy == null) {
+            slog('I', "注入目标：录音中发现分身 $desc，已加入目标（${if (shmActive) "进程内供音，无需重注册" else "策略未注册"}）；目标 uid ${targetUids.joinToString(",")}")
+            return
+        }
+        slog('I', "注入目标：录音中发现分身 $desc，补进注入规则；目标 uid ${targetUids.joinToString(",")}")
+        quickRetake("分身 uid 补进注入规则 ${recDetail()}")
+    }
     /** 音频模式名（日志用） */
     private fun modeName(m: Int): String = when (m) { 0 -> "0 普通"; 1 -> "1 响铃"; 2 -> "2 电话"; 3 -> "3 网络通话"; 4 -> "4 通话录音"; 5 -> "5 通话转录"; -9 -> "?"; else -> "$m" }
     /** 本机这路录音现在是否被系统静音 */
@@ -2884,6 +3024,8 @@ class InjectorService : Binder {
                 var btIdleSince = 0L
                 while (running) {
                     runCatching { Thread.sleep(200) }
+                    // 指定 App：录音中出现目标的分身 uid（规则里还没有）→ 补进规则，放在数录音前，这一轮就按目标算
+                    runCatching { cloneCheck() }.onFailure { slog('W', "分身检查出错：${describe(it)}") }
                     // 目标开麦检测（只 AI 外部模式用）：放在看门狗线程（每 200 ms 一次），不在读麦/写出的主循环里做 binder 调用。
                     // 第一次只记基线：开始变声时目标已在录不算开麦
                     val rc = recCount()
@@ -4389,7 +4531,8 @@ class InjectorService : Binder {
             val u = gu.invoke(r) as Int
             if (u < 10000 || u == callerUid || u == Process.myUid() || u == ShellAudioRecord.REC_UID || telephonyRec(r)) return@mapNotNull null
             if (!scopeAll && u !in targetUids) return@mapNotNull null
-            val pkg = (runCatching { c.getMethod("getClientPackageName").invoke(r) as String? }.getOrNull()) ?: runCatching { pm?.getNameForUid(u) }.getOrNull() ?: ""
+            val pkg = (runCatching { c.getMethod("getClientPackageName").invoke(r) as String? }.getOrNull()) ?: runCatching { pm?.getNameForUid(u) }.getOrNull()
+                ?: targetAppPkgs[CloneUids.appId(u)] ?: ""
             u to pkg.substringBefore(':')
         }
     }.getOrDefault(emptyList())
