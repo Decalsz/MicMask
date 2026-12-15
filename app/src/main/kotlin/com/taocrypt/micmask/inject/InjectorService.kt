@@ -81,6 +81,8 @@ class InjectorService : Binder {
     companion object {
         const val TAG = "MicMaskInjector"
         const val TX_PING = 1
+        /** 构建标识：versionCode + CI 提交 / 运行号（TX_GUARD op 5 回报，App 比对；旧版注入进程不认识 op 5 → 回报为空 → 视为不一致） */
+        val BUILD_ID: String = "${com.taocrypt.micmask.BuildConfig.VERSION_CODE}/${com.taocrypt.micmask.BuildConfig.BUILD_STAMP}"
         const val TX_LOAD = 2
         const val TX_ARM = 3
         const val TX_PLAY_NOW = 4
@@ -298,6 +300,7 @@ class InjectorService : Binder {
                             }
                         }
                         4 -> reply?.writeString(clearSwitchRecords())
+                        5 -> reply?.writeString(BUILD_ID)   // 2.1.4-alpha.9：App 比对构建标识，不一致（升级后旧进程还在）就让本进程退出重启
                         2 -> {
                             val why = data.readString().orEmpty().ifEmpty { "App 请求" }
                             if (inApp) disarm("guard-exit: $why")
@@ -455,6 +458,9 @@ class InjectorService : Binder {
                                 // .ort 缓存和测速结果都能跨音色复用（之前所有音色共用一个文件名，切一次就全部失效重建）
                                 val dir = if (name.contains("_stream")) java.io.File(MODEL_DIR, "s_" + java.lang.Long.toHexString(sampleCrc(ch, size)) + "_" + size) else java.io.File(MODEL_DIR)
                                 val dst = java.io.File(dir, name)
+                                // 2.1.4-alpha.9 标准名 atri48_stream_* → micmask_stream_*：同内容目录里有旧名文件就改名接着用（不重拷、修改时间不变，测速配置可迁移）
+                                if (com.taocrypt.micmask.SynthNames.adoptLegacy(dir, name, size))
+                                    slog('I', "合成器改名：${com.taocrypt.micmask.SynthNames.legacyName(name)} → $name（${dir.name}，沿用已有文件，不重新拷贝）")
                                 val same = dst.length() == size && (name.contains("_stream") ||
                                     sampleCrc(ch, size) == dst.takeIf { it.exists() }?.let { f -> java.io.RandomAccessFile(f, "r").use { sampleCrc(it.channel, size) } })
                                 if (!same) {
@@ -1743,7 +1749,11 @@ class InjectorService : Binder {
         InjectorGuard.record("推理加载卡住 ${held / 1000}s（$lockTag），已标记 stuck")
     }
 
-    /** 只留最近用过的 8 个音色的合成器目录（连同里面的 .ortcache），并清掉旧版平铺在根目录的合成器 */
+    /**
+     * 只留最近用过的 8 个音色的合成器目录（连同里面的 .ortcache），并清掉旧版平铺在根目录的合成器；
+     * 再扫一遍所有 s_* 目录与缓存，清掉旧标准名 atri48_stream_* 的文件（2.1.4-alpha.9 改名，见 [com.taocrypt.micmask.SynthNames.pruneLegacy]：
+     * 缓存删除，其他音色的旧名模型改新名沿用；正在用的文件不动；幂等，清完以后每次都是 0、不写日志）。每次送模型后调用。
+     */
     private fun pruneSynthDirs() = runCatching {
         val root = java.io.File(MODEL_DIR)
         val inUse = models.values.map { it.parentFile?.absolutePath }.toSet()
@@ -1751,7 +1761,9 @@ class InjectorService : Binder {
         root.listFiles()?.filter { it.isDirectory && it.name.startsWith("s_") && it.absolutePath !in inUse }
             ?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.deleteRecursively(); slog('I', "清理旧音色缓存 ${it.name}") }
         java.io.File(root, ".ortcache").listFiles()?.filter { it.name.contains("_stream") }?.forEach { it.delete() }
-    }
+        val r = com.taocrypt.micmask.SynthNames.pruneLegacy(root, models.values.mapTo(HashSet()) { it.absolutePath })
+        if (r.files > 0 || r.renamed > 0) slog('I', "清理旧名合成器：删除 ${r.files} 个 atri48_stream_* 文件 / 缓存，释放 ${"%.1f".format(java.util.Locale.ROOT, r.bytes / 1048576.0)} MB；其他音色的旧名模型改名沿用 ${r.renamed} 个")
+    }.onFailure { slog('W', "清理合成器目录失败：${describe(it)}") }
     private val models = java.util.concurrent.ConcurrentHashMap<String, java.io.File>()
     @Volatile private var engine: com.taocrypt.micmask.LiveRvc? = null
     @Volatile private var engineState = ""
@@ -2124,12 +2136,36 @@ class InjectorService : Binder {
     private fun calibrationKey(semitones: Float = liveSemis): String? {
         // 27 版调度：不读、不用 PR #3 的测速配置（alpha.27 没有这一套）
         if (!schedPr3) return null
-        return runCatching { RvcTuner.cacheKey(models, CpuPin.topology(), calibrationSettings() + "|pitch=$semitones", calLogic()) }
+        val settings = calibrationSettings() + "|pitch=$semitones"
+        return runCatching { RvcTuner.cacheKey(models, CpuPin.topology(), settings, calLogic()) }
             .onFailure { slog('W', "测速缓存不可用：${describe(it)}") }.getOrNull()
+            ?.also { migrateLegacyProfile(it, settings) }
     }
 
     private fun measuredProfile(key: String?): Pair<String, RvcProfile>? =
         key?.takeUnless { it == rejectedKey }?.let { k -> RvcTuner.readCache(File(MODEL_DIR), k)?.let { k to it } }
+
+    /** 已尝试过迁移的测速配置键（每个键只算一次旧键） */
+    private val legacyTried = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * 2.1.4-alpha.9 合成器标准名改为 micmask_stream_*：测速配置键里含模型名和路径，改名后键变了。
+     * 新键没有配置时，按旧名（atri48_stream_*，同目录、同大小、同修改时间——收到新名时是改名沿用的）算出旧键，
+     * 有配置就把其中的合成器名换成新名、写到新键下并删掉旧键，用户不用重新测速。
+     */
+    private fun migrateLegacyProfile(key: String, settings: String) {
+        if (!legacyTried.add(key)) return
+        runCatching {
+            val dir = File(MODEL_DIR)
+            if (RvcTuner.readCache(dir, key) != null || models.keys.none { com.taocrypt.micmask.SynthNames.isCanon(it) }) return
+            val old = RvcTuner.cacheKey(models, CpuPin.topology(), settings, calLogic(), com.taocrypt.micmask.SynthNames::legacyName)
+            val p = RvcTuner.readCache(dir, old) ?: return
+            val np = p.copy(model = com.taocrypt.micmask.SynthNames.fromLegacy(p.model))
+            RvcTuner.writeCache(dir, key, np)
+            RvcTuner.forget(dir, old)
+            slog('I', "测速配置沿用：合成器改名 ${p.model} → ${np.model}，迁移到新配置键")
+        }.onFailure { slog('W', "迁移旧测速配置失败：${describe(it)}") }
+    }
 
     private fun safeEngine(key: String): LiveRvc {
         safeKey = key

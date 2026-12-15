@@ -2144,7 +2144,7 @@
   "声纹音色固定用 MeanVC2 120 ms 模型（每 120 ms 推一步），不分档位，也不用调线程": "Voiceprint voices always use the MeanVC2 120 ms model (one step every 120 ms); there are no tiers or threads to tune",
   "声码器、音高算法和 NPU 加速只对 RVC 音色有效，对声纹音色无效": "Vocoder, pitch algorithm and NPU acceleration apply to RVC voices only, not voiceprint voices",
   "声纹音色由 MeanVC2 自动映射到目标音域，一般保持 0；这里是对输出整体移调（升降调）": "MeanVC2 maps voiceprint voices to the target range automatically, so keep this at 0 normally; it shifts the whole output up or down",
-  "录音或选音频提取，基于 MeanVC2 合成": "Extract from a recording or audio file, synthesized with MeanVC2",
+  "录音或选音频提取声纹，基于 MeanVC2 合成": "Extract a voiceprint from a recording or audio file, synthesized with MeanVC2",
   "MeanVC2 模型已下载": "MeanVC2 models downloaded",
   "正在实时变声，请先停止变声再删除": "Real-time voice changing is on; stop it before deleting",
   "已删除 MeanVC2 模型（{0}）": "MeanVC2 models deleted ({0})",

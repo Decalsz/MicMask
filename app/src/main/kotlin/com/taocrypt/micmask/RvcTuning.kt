@@ -429,13 +429,16 @@ internal fun sweepAtomicLeftovers(dir: File): Int {
 
 /** Keys hash small identity fields, never the model weights. Each replacement is same-filesystem atomic. */
 object RvcProfileCache {
-    fun key(environment: List<String>, models: Map<String, File>, settings: String): String {
+    /** [rename] 非空：模型名与文件名先按它换算（大小、修改时间仍取 [models] 里的实际文件）再排序算键，用来找改名前存下的配置 */
+    fun key(environment: List<String>, models: Map<String, File>, settings: String, rename: ((String) -> String)? = null): String {
         val parts = buildList {
             add("rvc-calibration-v3")
             addAll(environment)
             add(settings)
-            for ((name, file) in models.toSortedMap())
+            if (rename == null) for ((name, file) in models.toSortedMap())
                 addAll(listOf(name, file.absolutePath, file.length().toString(), file.lastModified().toString()))
+            else for ((name, file) in models.entries.map { (n, f) -> rename(n) to f }.sortedBy { it.first })
+                addAll(listOf(name, File(file.parentFile, rename(file.name)).absolutePath, file.length().toString(), file.lastModified().toString()))
         }
         val digest = MessageDigest.getInstance("SHA-256")
         for (part in parts) {

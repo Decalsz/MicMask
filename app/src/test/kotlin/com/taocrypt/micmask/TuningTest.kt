@@ -7,9 +7,9 @@ import java.util.concurrent.CancellationException
 
 class TuningTest {
     @org.junit.Test fun verifiesTuning() {
-        val normal = "atri48_stream_qdq.onnx"
-        val long = "atri48_stream_b50_qdq.onnx"
-        val models = listOf(normal, long, "atri48_stream_fp32.onnx", "atri48_stream_compat.onnx")
+        val normal = "micmask_stream_qdq.onnx"
+        val long = "micmask_stream_b50_qdq.onnx"
+        val models = listOf(normal, long, "micmask_stream_fp32.onnx", "micmask_stream_compat.onnx")
         val anchors = RvcTuning.anchors(models, true, 8)
         check(anchors.size <= 10)
         for (ms in listOf(250, 300, 500))

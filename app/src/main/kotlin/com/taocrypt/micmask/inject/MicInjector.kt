@@ -229,6 +229,26 @@ object MicInjector {
                 }.start()
                 return
             }
+            // 2.1.4-alpha.9：注入进程的构建标识与本 App 不一致（升级 App 后旧注入进程还活着、又被连上——同 versionCode 的测试包
+            // Shizuku 不会按版本重启它）→ 不用它：让它自清理退出、清掉残留进程，再按当前模式重新拉起。每个 App 进程最多重启一次，防循环
+            if (service != null && service !is InjectorService && !buildRestarted) {
+                val theirs = runCatching { buildIdOf(service) }.getOrNull()
+                if (theirs != InjectorService.BUILD_ID) {
+                    buildRestarted = true
+                    binder = null
+                    L.w("MicInjector 注入进程版本不一致（注入进程 ${theirs ?: "旧版，未回报"}，App ${InjectorService.BUILD_ID}）：让旧注入进程退出并重新启动")
+                    val app = appCtx
+                    Thread {
+                        exitInjector(service, "注入进程版本与 App 不一致")
+                        if (app != null) {
+                            if (!rootMode) runCatching { Shizuku.unbindUserService(args(app), conn, true) }
+                            sweepInjectors(app, "注入进程版本不一致")
+                            main.post { selfLaunched = false; setPhase(Phase.CONNECTING, tr("正在启动注入服务…")); if (rootMode) startRoot(app) else startConnect(app) }
+                        }
+                    }.start()
+                    return
+                }
+            }
             val prev = binder
             binder = service
             // alpha.32：这次连接是不是经 Shizuku 用户服务（兼容版的启动器只在这条路上）
@@ -728,6 +748,22 @@ object MicInjector {
             if (pid > 0) shell("rm -f $dir/inj.$pid.start $dir/stdio.$pid.log")
             importGuardLog(app)
         }.onFailure { L.w("MicInjector 注入进程死亡诊断失败：${it.message}") }
+    }
+
+    /** 本 App 进程里是否已因构建标识不一致重启过注入进程（只重启一次） */
+    @Volatile private var buildRestarted = false
+
+    /** 注入进程回报的构建标识（TX_GUARD op 5）；旧版不认识 op 5 → null */
+    private fun buildIdOf(b: IBinder): String? {
+        val d = Parcel.obtain(); val r = Parcel.obtain()
+        try {
+            d.writeInt(5)
+            if (!b.transact(InjectorService.TX_GUARD, d, r, 0)) return null
+            r.readException()
+            if (r.dataAvail() < 8 || r.readInt() != InjectorService.GUARD_MAGIC) return null
+            r.readInt()
+            return if (r.dataAvail() > 0) r.readString() else null
+        } finally { d.recycle(); r.recycle() }
     }
 
     /** 让一个注入进程自清理退出（TX_GUARD EXIT）；旧版不认识就 TX_DISARM */

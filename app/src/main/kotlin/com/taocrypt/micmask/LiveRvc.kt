@@ -31,7 +31,7 @@ import kotlin.math.sqrt
  * → 与上一块尾部 50 ms 交叉淡化 → 推回 shell 注入。
  * 两段流水线（特征线程 / 合成线程）并行，吞吐取两者较慢者。
  *
- * 模型：atri48_stream_d8.onnx，输入 phone[1,100,768] pitch[1,100] pitchf[1,100]，输出 [1,1,16800]@48k。
+ * 模型：标准名 micmask_stream_d8.onnx（各音色文件为 <音色>_stream_d8.onnx），输入 phone[1,100,768] pitch[1,100] pitchf[1,100]，输出 [1,1,16800]@48k。
  */
 class LiveRvc(private val open0: (String) -> Any?) {
     /** 相位锁定（重载生效）：合成器换成 PhaseLock 改写版 */
