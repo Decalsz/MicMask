@@ -2241,5 +2241,7 @@
   "传模型超时：注入服务长时间没有回应。请回到 App 前台再点开始；仍不行请重新激活 Shizuku（或重启手机）后再试。": "Model transfer timed out: the injection service hasn't responded for a long time. Bring the app to the foreground and tap Start again; if it still fails, reactivate Shizuku (or restart your phone) and try again.",
   "{0}：天玑 9400 及以上（建议开 NPU）": "{0}: Dimensity 9400 or newer (NPU recommended)",
   "{0}：低于天玑 9400 档次或其他处理器，延迟可能更高": "{0}: below Dimensity 9400 class or another chip, latency may be higher",
-  "延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上、天玑 9400 及以上开 NPU 可在 1000 ms 以内）": "High latency here is mainly limited by the chip. The most effective fix is a more powerful phone (measured under 1000 ms on Snapdragon 8 Gen 3 or newer, and on Dimensity 9400 or newer with the NPU on)."
+  "延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上、天玑 9400 及以上开 NPU 可在 1000 ms 以内）": "High latency here is mainly limited by the chip. The most effective fix is a more powerful phone (measured under 1000 ms on Snapdragon 8 Gen 3 or newer, and on Dimensity 9400 or newer with the NPU on).",
+  "没有安装 Shizuku": "Shizuku is not installed",
+  "Shizuku 注入模式需要先安装 Shizuku 并启动它的服务。可以在官网资源下载页下载 Shizuku，安装、启动后回到这里再点「授权 Shizuku」。已 Root 的手机也可以改用 Root 模式。": "Shizuku injection mode needs Shizuku installed and its service started. You can download Shizuku from the Resources page on our website; after installing and starting it, come back here and tap \"Authorize Shizuku\". On a rooted phone you can also switch to Root mode."
 }

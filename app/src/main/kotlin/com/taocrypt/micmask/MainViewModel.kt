@@ -4082,6 +4082,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!on && !inj.forceNormal && !inj.shizukuPermitted()) requestShizuku() else refreshInjectState()
     }
 
+    /** alpha.10：「未安装 Shizuku」弹窗 */
+    val shizukuMissing = androidx.compose.runtime.mutableStateOf(false)
+    /** 官方 Shizuku 包是否已安装（manifest <queries> 已声明）；没运行时才用来区分「没装」和「没启动」，第三方版 / Sui 运行着就不会走到这里 */
+    private fun shizukuInstalled(): Boolean = runCatching {
+        ctx.packageManager.getPackageInfo(com.taocrypt.micmask.inject.ShizukuCompatGate.OFFICIAL_PKG, 0); true
+    }.getOrDefault(false)
+
     fun requestShizuku() {
         if (com.taocrypt.micmask.inject.MicInjector.rootMode) {
             com.taocrypt.micmask.inject.MicInjector.requestShizuku { ok ->
@@ -4090,7 +4097,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (!com.taocrypt.micmask.inject.MicInjector.shizukuRunning()) { toast(tr("Shizuku 没有运行，请先打开 Shizuku 并启动服务")); refreshInjectState(); return }
+        if (!com.taocrypt.micmask.inject.MicInjector.shizukuRunning()) {
+            // alpha.10（用户 12-15 16:57）：没装 Shizuku 时弹窗并给资源页按钮；装了没启动照旧提示启动服务
+            if (!shizukuInstalled()) { L.i("Shizuku 授权：未检测到已安装的 Shizuku，弹窗引导去资源页"); shizukuMissing.value = true }
+            else toast(tr("Shizuku 没有运行，请先打开 Shizuku 并启动服务"))
+            refreshInjectState(); return
+        }
         com.taocrypt.micmask.inject.MicInjector.requestShizuku(ctx) { ok ->
             L.i("Shizuku 授权结果：$ok")
             if (!ok) toast(tr("Shizuku 授权被拒绝"))
