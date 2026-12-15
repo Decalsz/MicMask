@@ -1340,20 +1340,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(liveOn = false, liveMsg = tr("缺流式合成器模型，请先在模型页下载或导入实时模型包"))
                 return
             }
-            if (baseMissing()) {
-                L.w("开始 AI 变声：缺基础模型（HuBERT/RMVPE）")
-                _state.value = _state.value.copy(liveOn = false, liveMsg = tr("缺基础模型：请先添加官方模型仓库并下载任意一个音色"), baseMissDialog = true)
-                return
-            }
-            // alpha.11：声纹音色要 MeanVC2 实时套装 5 个文件齐全，否则 shell 加载时才报「缺 MeanVC2 模型 …」，先在这里拦下并弹窗
-            if (liveVoiceMv2()) {
-                val miss = mv2MissingFiles()
-                if (miss.isNotEmpty()) {
-                    L.w("开始 AI 变声：当前是声纹音色，MeanVC2 实时套装缺 ${miss.joinToString()}，不启动")
-                    _state.value = _state.value.copy(liveOn = false, liveMsg = tr("缺 MeanVC2 实时套装：{0}", miss.joinToString("、")), mv2MissDialog = miss)
-                    return
-                }
-            }
+            // alpha.11：按引擎各查各的。声纹音色只要 MeanVC2 实时套装（5 个文件齐全，不用 HuBERT/RMVPE）；RVC 音色只要 RVC 基础模型
+            if (!engineModelsOk(liveVoiceMv2(), "开始 AI 变声")) return
             LiveService.onStop = { stopAll() }
             L.i("开始 AI 变声：后期效果=${aiPostFxDesc()}")
             LiveService.start(ctx, liveTarget(), _state.value.liveSemis, src, cb)
@@ -1924,6 +1912,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun mv2ModelReady() = MeanVc2Store.ready(ctx)
     /** 实时套装里本机缺的文件（判定口径与 ModelStore.locate 一致：存在且 > 1 KB） */
     fun mv2MissingFiles(): List<String> = MeanVc2Stream.FILES.values.filter { f -> java.io.File(MeanVc2Store.dir(ctx), f).let { !(it.isFile && it.length() > 1024) } }
+    /** 当前引擎要的基础模型齐不齐；不齐就弹对应弹窗（MeanVC2 套装 / RVC 基础模型）、写日志、liveOn 复位，返回 false */
+    private fun engineModelsOk(mv2: Boolean, why: String, start: Boolean = true): Boolean {
+        if (mv2) {
+            val miss = mv2MissingFiles()
+            if (miss.isEmpty()) return true
+            L.w("$why：声纹音色，MeanVC2 实时套装缺 ${miss.joinToString()}")
+            _state.value = if (start) _state.value.copy(liveOn = false, liveMsg = tr("缺 MeanVC2 实时套装：{0}", miss.joinToString("、")), mv2MissDialog = miss)
+                else _state.value.copy(mv2MissDialog = miss)
+        } else {
+            if (!baseMissing()) return true
+            L.w("$why：RVC 音色，缺基础模型（HuBERT/RMVPE）")
+            _state.value = if (start) _state.value.copy(liveOn = false, liveMsg = tr("缺基础模型：请先添加官方模型仓库并下载任意一个音色"), baseMissDialog = true)
+                else _state.value.copy(baseMissDialog = true)
+        }
+        return false
+    }
     fun dismissMv2Miss() { _state.value = _state.value.copy(mv2MissDialog = emptyList()) }
     fun mv2ModelBytes() = MeanVc2Store.sizeBytes(ctx)
     /** 从已启用仓库下载实时套装（已下好则不动）；进度显示在提取页的步骤行，可取消（已下好的分片保留，下次续传） */
@@ -3845,6 +3849,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val lp = ctx.getSharedPreferences("live", 0)
         lp.edit().putString("voice", v).apply()
         L.i("UI 切换音色 → $v${if (hot) "（变声中热切换）" else ""}")
+        // alpha.11：选音色时就按它的引擎查基础模型（RVC 查 HuBERT/RMVPE，声纹查 MeanVC2 实时套装），缺了先弹窗；不阻止切换，开始变声时还会再拦
+        engineModelsOk(ModelStore.isMv2(ctx, v), "切换音色 → $v", start = false)
         BeaconHub.event("voice_switch", mapOf("hot" to hot, "builtin" to (v == ModelStore.DEFAULT_VOICE)))
         // 音色独立配置：旧音色的当前值存回旧音色；新音色有配置就加载，没有就沿用（热切换时等新合成器就绪再推给引擎）
         val oldCfg = vcfgCurrent()
