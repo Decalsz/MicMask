@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.absoluteValue
@@ -268,6 +269,21 @@ fun V2App(vm: MainViewModel) {
                 top.yukonga.miuix.kmp.basic.TextButton(tr("不再提示"), onClick = { vm.echoHintDone(true) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
+        // alpha.10：安卓 13 以下 + Magisk Alpha，下载模块前再确认一次
+        var moduleRiskAsk by remember { mutableStateOf(false) }
+        LaunchedEffect(st.shellNoRouteAsk) { if (st.shellNoRouteAsk) vm.refreshMagiskAlphaRisk() }
+        if (moduleRiskAsk) {
+            WindowDialog(show = true, title = tr("刷入模块前请注意"), onDismissRequest = { moduleRiskAsk = false }) {
+                MagiskAlphaWarning()
+                top.yukonga.miuix.kmp.basic.TextButton(tr("我已了解风险，继续下载"), onClick = {
+                    moduleRiskAsk = false
+                    runCatching { com.taocrypt.micmask.L.w("模块风险提示：用户确认后继续打开模块下载页") }
+                    openUrl(ctx, AboutLinks.SITE_MODULE)
+                }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                top.yukonga.miuix.kmp.basic.TextButton(tr("取消"), onClick = { moduleRiskAsk = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
         // alpha.32：这台手机的系统不允许 shell（Shizuku / adb）注入麦克风
         if (st.shellNoRouteAsk) {
             WindowDialog(show = true, title = tr("这台手机不能用 Shizuku 注入"), onDismissRequest = { vm.dismissShellNoRoute() }) {
@@ -279,9 +295,10 @@ fun V2App(vm: MainViewModel) {
                     manualJump = Md.slug(com.taocrypt.micmask.inject.ShellRouteGate.MANUAL_HEADING)
                     sub = "manual"
                 }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                if (vm.magiskAlphaRisk.value) MagiskAlphaWarning(Modifier.padding(top = 12.dp))
                 top.yukonga.miuix.kmp.basic.TextButton(tr("下载模块"), onClick = {
                     vm.dismissShellNoRoute()
-                    openUrl(ctx, AboutLinks.SITE_MODULE)
+                    if (vm.magiskAlphaRisk.value) moduleRiskAsk = true else openUrl(ctx, AboutLinks.SITE_MODULE)
                 }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
@@ -3034,5 +3051,18 @@ private fun PermModeCard(vm: MainViewModel, st: UiState, open: (String) -> Unit)
                 "partial" -> tr("模块已部分恢复，另一项仍关闭；点此查看")
                 else -> tr("上次开机异常，模块已自动关闭系统权限与进程内供音，点此恢复")
             }, onClick = { vm.showModuleRescue() })
+    }
+}
+
+/** alpha.10：安卓 13 以下 + Magisk Alpha 刷模块卡开机的醒目警告（红底） */
+@Composable
+internal fun MagiskAlphaWarning(modifier: Modifier = Modifier) {
+    val red = androidx.compose.ui.graphics.Color(0xFFE5484D)
+    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth()
+        .background(red.copy(alpha = 0.12f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+        .then(Modifier.border(1.5.dp, red, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))).padding(12.dp)) {
+        Text(tr("⚠ 高风险：可能卡开机"), fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = red)
+        Text(tr("检测到这台手机是安卓 13 以下，并且在用 Magisk Alpha。近期刷入 MicMask 模块后卡开机、卡 fastboot 的反馈基本都是这个组合。\n\n建议先换用官方 Magisk 或 KernelSU 再刷；一定要刷的话，请先备份数据，并确认会用救砖方法（开机看到厂商 logo 时一直按住「音量下」进管理器安全模式，再在管理器里删除 MicMask 模块）。"),
+            fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }

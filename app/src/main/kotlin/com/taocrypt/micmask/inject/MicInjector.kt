@@ -107,6 +107,20 @@ object MicInjector {
     @Volatile var rootOk = false
         private set
     /** 阻塞：跑一次 su -c id（首次会弹 Magisk/KernelSU 授权框），不要在主线程调用 */
+    /**
+     * alpha.10（用户 12-15 17:01）：近期刷模块卡开机（卡 fastboot）的反馈基本都是「安卓 13 以下 + Magisk Alpha」。
+     * 安卓 13 以下且检测到 Magisk Alpha 返回 true：装了 Alpha 管理器（io.github.vvb2060.magisk，隐藏改名的查不到），
+     * 或已有 root 授权时 `magisk -v` 含 alpha（不主动弹 su 授权框）。阻塞，不要在主线程调用。
+     */
+    fun magiskAlphaRisk(ctx: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT >= 33) return false
+        val pkg = runCatching { ctx.packageManager.getPackageInfo("io.github.vvb2060.magisk", 0); true }.getOrDefault(false)
+        val v = if (!pkg && rootOk) suExec("magisk -v 2>/dev/null; echo; magisk -V 2>/dev/null").trim() else ""
+        val alpha = pkg || v.contains("alpha", ignoreCase = true)
+        if (alpha) L.w("模块风险提示：安卓 ${android.os.Build.VERSION.RELEASE}（SDK ${android.os.Build.VERSION.SDK_INT}）+ Magisk Alpha（${if (pkg) "管理器包名" else "magisk -v: ${v.replace("\n", " ")}"}）")
+        return alpha
+    }
+
     fun checkRoot(): Boolean {
         val out = runCatching {
             val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()

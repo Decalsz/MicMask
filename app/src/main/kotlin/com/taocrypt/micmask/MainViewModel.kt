@@ -3079,6 +3079,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissBenchDialog() { _state.value = _state.value.copy(benchDialog = null) }
     fun baseMissing(): Boolean = ModelStore.locate(ctx, ModelStore.HUBERT) == null || ModelStore.locate(ctx, ModelStore.RMVPE) == null
     fun dismissBaseDialog() { _state.value = _state.value.copy(baseMissDialog = false) }
+    /** alpha.10：安卓 13 以下 + Magisk Alpha（刷模块卡开机高发），下载模块提示里加醒目警告 */
+    val magiskAlphaRisk = androidx.compose.runtime.mutableStateOf(false)
+    fun refreshMagiskAlphaRisk() { Thread { val r = runCatching { com.taocrypt.micmask.inject.MicInjector.magiskAlphaRisk(ctx) }.getOrDefault(false); android.os.Handler(android.os.Looper.getMainLooper()).post { magiskAlphaRisk.value = r } }.start() }
     fun dismissShellNoRoute() { _state.value = _state.value.copy(shellNoRouteAsk = false) }
     /** 2.1.4：模块自救对话框——设置里手动打开（没有自救记录时按当前状态显示） */
     fun showModuleRescue() {
