@@ -208,6 +208,58 @@ object MeanVc2Store {
         if (!tmp.renameTo(dst)) { tmp.delete(); throw java.io.IOException(tr("改名失败：{0}", dst.name)) }
     }
 
+    // ---------------------------------------------------------------- round5：手动导入（不走仓库）
+    /** 一个文件的导入结果：[err] = null 通过；否则给用户看的原因 */
+    class Imported(val spec: Mv2Import.Spec, val err: String?)
+
+    /**
+     * 手动导入一个 MeanVC2 文件：流式写到 <目标>.part 同时算 sha256，按内置表（[Mv2Import]）校验 size + sha256，
+     * 通过才改名到 dir 下对应路径；不符删掉 .part 并返回哪里不对。不在这里写 .ok*.json（见 [finishImport]）。
+     */
+    fun importOne(ctx: Context, spec: Mv2Import.Spec, input: java.io.InputStream, tick: (Long) -> Unit = {}): Imported {
+        val dst = File(dir(ctx), spec.path); dst.parentFile?.mkdirs()
+        val tmp = File(dst.parentFile, dst.name + ".part"); tmp.delete()
+        val (n, sha) = tmp.outputStream().buffered(1 shl 20).use { o -> Mv2Import.copyHash(input, o, tick) }
+        val bad = Mv2Import.mismatch(spec, n, sha)
+        if (bad != null) {
+            tmp.delete()
+            L.w("MeanVC2 手动导入：${spec.name} 校验不符（$bad：${n} 字节 sha256 ${sha.take(12)}…，应为 ${spec.size} 字节 ${spec.sha256.take(12)}…）")
+            return Imported(spec, if (bad == "size") tr("{0} 大小不对（{1} 字节，应为 {2} 字节），可能没下完整或不是官方文件", spec.name, n, spec.size)
+                else tr("{0} 内容校验不符（sha256 不同），不是官方文件或已损坏", spec.name))
+        }
+        if (spec.speaker) speakerMeta(ctx).delete() else meta(ctx).delete()
+        OrtLoad.dropCache(dst)
+        dst.delete()
+        if (!tmp.renameTo(dst)) { tmp.delete(); return Imported(spec, tr("改名失败：{0}", dst.name)) }
+        L.i("MeanVC2 手动导入：${spec.name} 校验通过（${n shr 20} MB）→ ${spec.path}")
+        return Imported(spec, null)
+    }
+
+    /**
+     * 导入后整理：[verified] = 本次校验通过的文件名。实时套装 5 个都在且大小对时写 .ok.json（本次没导入的那几个先按内置表补算一次 sha256）；
+     * 编码器通过时写 .ok_speaker.json。返回实时套装还缺的文件名（全齐为空）。
+     */
+    fun finishImport(ctx: Context, verified: Set<String>): List<String> {
+        val d = dir(ctx)
+        if (Mv2Import.SPEAKER.name in verified) speakerMeta(ctx).writeText(JSONObject().put(Mv2Import.SPEAKER.path, Mv2Import.SPEAKER.size).toString())
+        if (Mv2Import.STREAM.none { it.name in verified } && ready(ctx)) return emptyList()
+        val oldMeta = runCatching { JSONObject(meta(ctx).readText()) }.getOrNull()
+        val ok = HashSet(verified)
+        for (sp in Mv2Import.STREAM) {
+            if (sp.name in ok) continue
+            val f = File(d, sp.path)
+            if (!f.isFile || f.length() != sp.size) continue
+            if (oldMeta?.optLong(sp.path, -1) == sp.size || sha256(f).equals(sp.sha256, true)) ok += sp.name
+        }
+        val miss = Mv2Import.missingStream(ok)
+        if (miss.isEmpty()) {
+            val m = JSONObject(); Mv2Import.STREAM.forEach { m.put(it.path, it.size) }
+            meta(ctx).writeText(m.toString())
+            L.i("MeanVC2 手动导入：实时套装就绪")
+        }
+        return miss
+    }
+
     private fun sha256(f: File): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         f.inputStream().use { i -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n) } }

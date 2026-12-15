@@ -2184,5 +2184,21 @@
   "{0}（工作资料 {1}）": "{0} (work profile {1})",
   "{0}（用户 {1}）": "{0} (user {1})",
   "主空间和每个分身 / 工作资料里的应用分别列出，可以分别勾选。": "Apps in the main space and in each clone / work profile are listed separately and can be selected separately.",
-  "Android 9 及以下暂不支持导出音效包到下载目录": "Exporting sound packs to Downloads isn't supported on Android 9 and below"
+  "Android 9 及以下暂不支持导出音效包到下载目录": "Exporting sound packs to Downloads isn't supported on Android 9 and below",
+  "{0} 导入失败：{1}": "{0} import failed: {1}",
+  "MeanVC2 模型已导入，可以用了": "MeanVC2 models imported and ready to use",
+  "MeanVC2 模型已导入 {0} 个，还缺 {1}": "Imported {0} MeanVC2 model files; still missing {1}",
+  "说话人编码器已导入，可以提取音色模型了": "Speaker encoder imported; you can now extract voice models",
+  "说话人编码器没有导入：请先在「提取音色模型」页同意许可说明后再导入": "Speaker encoder not imported: first accept the license notice on the \"Extract voice model\" page, then import it",
+  "未导入：{0}": "Not imported: {0}",
+  "正在实时变声，请先停止变声再导入": "Live voice changing is on; stop it before importing",
+  "正在导入 {0}…": "Importing {0}…",
+  "正在导入并校验 {0}（{1} MB）…": "Importing and verifying {0} ({1} MB)…",
+  "没找到 MeanVC2 模型文件（fbank.onnx、asr.int8.onnx、dit.int8.onnx、vocos.int8.onnx、gtm.onnx、speaker.int8.onnx，或装着它们的 zip）": "No MeanVC2 model files found (fbank.onnx, asr.int8.onnx, dit.int8.onnx, vocos.int8.onnx, gtm.onnx, speaker.int8.onnx, or a zip containing them)",
+  "{0} 大小不对（{1} 字节，应为 {2} 字节），可能没下完整或不是官方文件": "{0} has the wrong size ({1} bytes, expected {2}); it may be incomplete or not the official file",
+  "{0} 内容校验不符（sha256 不同），不是官方文件或已损坏": "{0} failed verification (sha256 mismatch); it isn't the official file or is corrupted",
+  "3. 去腾讯频道「素材分享」板块，搜 #MeanVC2 下载「MeanVC2 实时套装」；提取音色还要下载「说话人编码器」。下好后点下面的「手动导入」，选 zip 或模型文件都行": "3. Go to the \"Material sharing\" section of the Tencent channel and search #MeanVC2 to download the \"MeanVC2 live set\"; extracting voices also needs the \"speaker encoder\". Then tap \"Manual import\" below and pick the zip or the model files",
+  "手动导入": "Manual import",
+  "手动导入说话人编码器 speaker.int8.onnx：{0}。导入时按官方文件的大小和 sha256 校验，只存在本机，只在提取时加载、提取完立即释放，可随时在本页删除。": "Manually import the speaker encoder speaker.int8.onnx: {0}. It is checked against the official file's size and sha256 on import, stays on this phone only, is loaded only while extracting and released right after, and can be deleted any time on this page.",
+  "同意并选择文件": "Agree and choose file"
 }

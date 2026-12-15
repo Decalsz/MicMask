@@ -29,12 +29,24 @@ object DownloadNetHint {
     }.getOrDefault(false)
 
     /** 直接打开说明（反馈分流） */
-    fun open() { show.value = true }
+    fun open() { show.value = true; importKind.value = 0 }
+
+    /** round5：MeanVC2 下载失败时弹窗里加「手动导入」：0 = 不显示，[IMPORT_MV2] 实时套装，[IMPORT_MV2_SPEAKER] 说话人编码器 */
+    const val IMPORT_MV2 = 1
+    const val IMPORT_MV2_SPEAKER = 2
+    val importKind = androidx.compose.runtime.mutableStateOf(0)
+
+    /** MeanVC2 实时套装 / 说话人编码器在线下载失败（超时、连不上、所有仓库都失败…）：不管这次弹没弹过都弹，并带「手动导入」入口 */
+    fun failedWithImport(kind: Int) = runCatching {
+        runCatching { com.taocrypt.micmask.L.i("下载网络提示：MeanVC2 下载失败，提示手动导入（$kind）") }
+        cur?.shown = true
+        android.os.Handler(android.os.Looper.getMainLooper()).post { importKind.value = kind; show.value = true }
+    }
 
     private fun fire(s: Session, why: String) {
         if (s.shown) return
         s.shown = true
         runCatching { com.taocrypt.micmask.L.i("下载网络提示：$why") }
-        runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post { show.value = true } }
+        runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post { importKind.value = 0; show.value = true } }
     }
 }

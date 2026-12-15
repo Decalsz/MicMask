@@ -324,10 +324,17 @@ fun V2App(vm: MainViewModel) {
         // latency-help：「延迟太高？」自检弹窗（状态行按钮 / 反馈分流打开）
         LatencyHelpDialog(vm, st) { sub = null; PageJump.go(1) }
         // dl-net-hint：下载慢 / 中断网络说明；「打开模型仓库设置」= 设置栏并展开「模型仓库」
-        DownloadNetHintDialog {
+        // round5：MeanVC2 下载失败时的「手动导入」（编码器先走许可 / 本人同意弹窗）
+        val mv2Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.mv2ImportFiles(uris) }
+        var mv2ConsentAsk by remember { mutableStateOf(false) }
+        DownloadNetHintDialog(openRepo = {
             ctx.getSharedPreferences("ui", 0).edit().putBoolean("fold_repo", false).apply()
             sub = null; PageJump.go(3)
-        }
+        }, manualImport = { kind ->
+            if (kind == com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER && !vm.mvxConsented()) mv2ConsentAsk = true
+            else mv2Picker.launch(arrayOf("*/*"))
+        })
+        if (mv2ConsentAsk) Mv2EncoderDialog(vm, vm.mvxEncoderReady(), onDismiss = { mv2ConsentAsk = false }, onImport = { mv2Picker.launch(arrayOf("*/*")) })
         if (st.monSpeakerAsk) {
             WindowDialog(show = true, title = tr("外放时打开耳返？"), onDismissRequest = { vm.monSpeakerDone(false) }) {
                 Text(tr("现在没有戴耳机。耳返会从扬声器放出变声后的声音，再被麦克风收进去，容易啸叫或产生回音，对方也会听到。建议先戴耳机。"), fontSize = 14.sp)
