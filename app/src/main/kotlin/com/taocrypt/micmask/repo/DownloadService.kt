@@ -80,10 +80,10 @@ class DownloadService : Service() {
                 .apply { if (open != null) setContentIntent(open) }.build()
         }
 
-        /** 开始下载时调用（应用在前台时才能启动前台服务） */
-        fun start(ctx: Context, what: String) {
+        /** 开始下载时调用（应用在前台时才能启动前台服务）；[topic] = DownloadNetHint.TOPIC_*（网络提示第 3 条去腾讯频道搜什么） */
+        fun start(ctx: Context, what: String, topic: Int = DownloadNetHint.TOPIC_GENERIC) {
             title = tr("正在下载 {0}", what); pct = -1; sub = ""; running = true
-            DownloadNetHint.begin()   // dl-net-hint：一次下载只弹一次网络说明
+            DownloadNetHint.begin(topic)   // dl-net-hint：一次下载只弹一次网络说明
             gate.onStartRequested()
             runCatching {
                 val i = Intent(ctx, DownloadService::class.java)

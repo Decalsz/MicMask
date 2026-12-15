@@ -344,15 +344,24 @@ object ModelRepo {
         progress(1f, "")
     }
 
-    /** 下载一个素材并解码进语音包 */
-    fun downloadSound(ctx: Context, s: RSound): com.taocrypt.micmask.SoundBoard.Sound {
+    /**
+     * 下载一个素材并解码进语音包。round6：[progress] 回调已下字节（约每 0.2 s 一次）；读数据时喂 [DownloadNetHint]（慢速提示），
+     * 失败由调用方交给 DownloadNetHint.failed（网络问题弹「下载慢或中断？」音效包版）。
+     */
+    fun downloadSound(ctx: Context, s: RSound, progress: (Long) -> Unit = {}): com.taocrypt.micmask.SoundBoard.Sound {
         val tmp = File(ctx.cacheDir, "sfx_${System.currentTimeMillis()}.${s.url.substringAfterLast('.').take(5)}")
         val md = MessageDigest.getInstance("SHA-256")
         val c = open(s.url)
         try { c.inputStream.use { ins -> tmp.outputStream().use { out ->
-            val b = ByteArray(1 shl 16); var tot = 0L
+            val b = ByteArray(1 shl 16); var tot = 0L; var lastTick = 0L
             while (true) { val n = ins.read(b); if (n < 0) break; out.write(b, 0, n); md.update(b, 0, n); tot += n
+                DownloadNetHint.bytes(n.toLong())
+                val now = System.nanoTime()
+                if (now - lastTick >= 200_000_000L) { progress(tot); lastTick = now }
                 if (tot > 200L shl 20) throw java.io.IOException(tr("素材过大")) }
+            progress(tot)
+            val length = c.contentLengthLong
+            if (c.contentEncoding == null && length >= 0 && tot != length) throw java.io.EOFException(tr("{0} 下载不完整（连接中断），请重试", s.name))
         } } } finally { c.disconnect() }
         try {
             checkLfs(tmp)
