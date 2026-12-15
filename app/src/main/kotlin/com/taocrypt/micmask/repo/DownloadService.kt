@@ -31,7 +31,9 @@ class DownloadService : Service() {
         runCatching {
             ServiceCompat.startForeground(this, NID, note(applicationContext),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
-        }.onFailure { L.w("下载前台服务启动失败：${it.message}"); stopSelf(); return START_NOT_STICKY }
+        }.onFailure { L.w("下载前台服务启动失败：${it.message}"); gate.onDestroyed(); stopSelf(); return START_NOT_STICKY }
+        // round5：下载在 startForeground 之前就结束了（如没有启用仓库立刻失败）→ 现在已挂上前台，配对后再停
+        if (gate.onForeground()) { L.i("下载前台服务：下载已提前结束，挂上前台后立即停止"); stopSelf(); return START_NOT_STICKY }
         if (wake == null) runCatching {
             wake = (getSystemService(POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "micmask:download").apply { setReferenceCounted(false); acquire(60 * 60_000L) }
@@ -41,6 +43,7 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         runCatching { wake?.release() }; wake = null
+        gate.onDestroyed()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -53,6 +56,8 @@ class DownloadService : Service() {
         @Volatile private var sub = ""
         @Volatile private var lastNotify = 0L
         @Volatile private var running = false
+        /** round5：startForegroundService 与 startForeground / stopService 的配对（见 FgStopGate） */
+        private val gate = FgStopGate()
 
         private fun nm(ctx: Context): NotificationManager {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -79,10 +84,11 @@ class DownloadService : Service() {
         fun start(ctx: Context, what: String) {
             title = tr("正在下载 {0}", what); pct = -1; sub = ""; running = true
             DownloadNetHint.begin()   // dl-net-hint：一次下载只弹一次网络说明
+            gate.onStartRequested()
             runCatching {
                 val i = Intent(ctx, DownloadService::class.java)
                 if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
-            }.onFailure { L.w("下载前台服务启动失败：${it.message}") }
+            }.onFailure { L.w("下载前台服务启动失败：${it.message}"); gate.onDestroyed() }
         }
 
         /** 进度 0..1；最多每 0.5 s 刷新一次通知 */
@@ -97,7 +103,10 @@ class DownloadService : Service() {
 
         fun stop(ctx: Context) {
             running = false
-            runCatching { ctx.stopService(Intent(ctx, DownloadService::class.java)) }
+            // round5：服务还没 startForeground 时不能 stopService（系统会抛 ForegroundServiceDidNotStartInTimeException 让主线程崩溃）；
+            // 记下「待停」，onStartCommand 挂上前台后自己 stopSelf
+            if (gate.onStopRequested()) runCatching { ctx.stopService(Intent(ctx, DownloadService::class.java)) }
+            else L.i("下载前台服务：还没进入前台，等它挂上前台后再停")
         }
     }
 }

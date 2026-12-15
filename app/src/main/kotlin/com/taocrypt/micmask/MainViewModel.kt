@@ -1880,6 +1880,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("mv2_spk_consent", true).apply()
         L.i("提取声纹：用户已确认编码器许可（CC BY-SA 3.0）并勾选已取得声音本人同意")
         if (mvxEncoderReady() || mvxBusy()) return
+        if (noRepoBlock("说话人编码器", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER)) return
         mvxCancel = false; mvxMsg.value = null
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
             com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("说话人编码器"))
@@ -1911,6 +1912,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从已启用仓库下载实时套装（已下好则不动）；进度显示在提取页的步骤行，可取消（已下好的分片保留，下次续传） */
     fun mv2ModelDownload() {
         if (MeanVc2Store.ready(ctx) || mvxBusy()) return
+        if (noRepoBlock("MeanVC2 模型", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2)) return
         mvxCancel = false; mvxMsg.value = null
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
             com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"))
@@ -1929,6 +1931,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx); mvxStage.value = null }
         }
     }
+    /**
+     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置；MeanVC2 / 编码器另给「手动导入」）。
+     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）。返回 true = 已拦下
+     */
+    private fun noRepoBlock(what: String, kind: Int = 0): Boolean {
+        if (!com.taocrypt.micmask.repo.RepoGate.none(mvxRepos())) return false
+        L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置" + if (kind != 0) "或手动导入" else "")
+        com.taocrypt.micmask.repo.DownloadNetHint.noRepo(kind)
+        return true
+    }
+
     // ---- round5：MeanVC2 手动导入（实时套装 fbank/asr/dit/vocos/gtm、说话人编码器 speaker.int8.onnx；可放在一个 zip 里）
     /** 本次导入的累计：校验通过的文件名、出错说明、因未同意许可跳过的编码器 */
     private class Mv2Batch { val ok = LinkedHashSet<String>(); val errs = ArrayList<String>(); var spkNoConsent = false }
@@ -2103,6 +2116,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val r = mvxResult.value ?: return
         if (mvxLive()) { mvxMsg.value = tr("正在实时变声，试听会抢 CPU，请先停止变声"); return }
+        if (!MeanVc2Store.ready(ctx) && noRepoBlock("试听（MeanVC2 模型）", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2)) return
         if (mvxBusy()) { mvxMsg.value = tr("正在处理，请稍候"); return }
         mvxPreview.value = 1; mvxMsg.value = null
         viewModelScope.launch(Dispatchers.IO) {
@@ -2199,6 +2213,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun fcpeDownload(onDone: (Boolean) -> Unit) {
         if (fcpeJob?.isActive == true) return
+        if (noRepoBlock("FCPE 音高模型")) { onDone(false); return }
         fcpeJob = viewModelScope.launch(Dispatchers.IO) {
             com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("FCPE 音高模型"))
             val ok = try {
@@ -3431,6 +3446,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun downloadRepoModel(m: com.taocrypt.micmask.repo.ModelRepo.RModel, onlyMissing: Boolean = false) {
+        if (noRepoBlock("模型 ${m.id}")) return
         val man = repoManifest ?: return
         if (_state.value.dlId != null || com.taocrypt.micmask.inject.MicInjector.liveOn) return
         _state.value = _state.value.copy(dlId = m.id, dlProgress = 0f, dlName = "")
@@ -3449,6 +3465,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从模型仓库下载文件变声（句级）模型，只下缺的 */
     fun downloadFileModel() {
         if (_state.value.dlId != null) return
+        if (noRepoBlock("句级模型")) return
         val man = repoManifest
         if (man == null) { refreshRepo(); _state.value = _state.value.copy(toast = tr("正在获取仓库清单，稍后再点一次")); return }
         _state.value = _state.value.copy(dlId = "file", dlProgress = 0f, dlName = "")
@@ -3466,6 +3483,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从模型仓库下载 TTS 全套（模型 + 参考特征），只下缺的 */
     fun downloadTts() {
         if (_state.value.dlId != null) return
+        if (noRepoBlock("TTS 模型")) return
         val man = repoManifest
         if (man == null) { refreshRepo(); _state.value = _state.value.copy(toast = tr("正在获取仓库清单，稍后再点一次")); return }
         _state.value = _state.value.copy(dlId = "tts", dlProgress = 0f, dlName = "")

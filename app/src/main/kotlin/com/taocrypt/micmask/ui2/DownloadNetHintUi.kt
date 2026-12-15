@@ -25,6 +25,18 @@ internal fun DownloadNetHintDialog(openRepo: () -> Unit, manualImport: ((Int) ->
     val kind = DownloadNetHint.importKind.value
     // round5：MeanVC2 实时套装 / 说话人编码器下载失败时用 MeanVC2 版（第 3 条与「手动导入」按钮不同），音色模型等仍用原版文案
     val mv2 = kind != 0 && manualImport != null
+    // round5：没有启用模型仓库时点下载 → 不下载，只提示去设置（MeanVC2 / 编码器另给「手动导入」）
+    if (DownloadNetHint.noRepo.value) {
+        WindowDialog(show = true, title = tr("还没有启用模型仓库"), onDismissRequest = { show = false }) {
+            Text(tr("在线下载要先在「设置 › 模型仓库」添加并启用官方仓库，地址可在 QQ 群或腾讯频道获取。"), fontSize = 14.sp)
+            if (mv2) Text(tr("也可以把从别处下载的 MeanVC2 模型文件或 zip 用「手动导入」导入。"), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            TextButton(tr("打开模型仓库设置"), onClick = { show = false; openRepo() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+            if (mv2) TextButton(tr("手动导入"), onClick = { show = false; manualImport?.invoke(kind) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            TextButton(tr("知道了"), onClick = { show = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                colors = ButtonDefaults.textButtonColorsPrimary())
+        }
+        return
+    }
     WindowDialog(show = true, title = tr("下载慢或中断？"), onDismissRequest = { show = false }) {
         Text(tr("这通常是网络问题，与 App 无关。可以试试："), fontSize = 14.sp)
         listOf(

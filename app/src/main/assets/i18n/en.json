@@ -2200,5 +2200,8 @@
   "3. 去腾讯频道「素材分享」板块，搜 #MeanVC2 下载「MeanVC2 实时套装」；提取音色还要下载「说话人编码器」。下好后点下面的「手动导入」，选 zip 或模型文件都行": "3. Go to the \"Material sharing\" section of the Tencent channel and search #MeanVC2 to download the \"MeanVC2 live set\"; extracting voices also needs the \"speaker encoder\". Then tap \"Manual import\" below and pick the zip or the model files",
   "手动导入": "Manual import",
   "手动导入说话人编码器 speaker.int8.onnx：{0}。导入时按官方文件的大小和 sha256 校验，只存在本机，只在提取时加载、提取完立即释放，可随时在本页删除。": "Manually import the speaker encoder speaker.int8.onnx: {0}. It is checked against the official file's size and sha256 on import, stays on this phone only, is loaded only while extracting and released right after, and can be deleted any time on this page.",
-  "同意并选择文件": "Agree and choose file"
+  "同意并选择文件": "Agree and choose file",
+  "还没有启用模型仓库": "No model repository enabled yet",
+  "在线下载要先在「设置 › 模型仓库」添加并启用官方仓库，地址可在 QQ 群或腾讯频道获取。": "To download online, first add and enable the official repository in \"Settings › Model repository\"; the address is available in the QQ group or the Tencent channel.",
+  "也可以把从别处下载的 MeanVC2 模型文件或 zip 用「手动导入」导入。": "You can also import MeanVC2 model files or a zip downloaded elsewhere with \"Manual import\"."
 }
