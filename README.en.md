@@ -119,27 +119,28 @@ Pushing a `v<version>` tag makes GitHub Actions build and publish a Release, wit
 
 Grouped by function, most important first within each group (same as "About → References" in the app).
 
-**RVC real-time voice changing**
-- [atri-vc](https://github.com/spider996/atri-vc): where this project started — a real-time RVC implementation for Android
+**Real-time voice changing**
 - [RVC WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI): Retrieval-based Voice Conversion
+- [atri-vc](https://github.com/spider996/atri-vc): where this project started — a real-time RVC implementation for Android
 - [mobile-rvc](https://github.com/nasuiyile/mobile-rvc): reference for real-time voice changing on phones; the native NEON fp16 vocoder kernel is ported from this project, and the loudness follow, formant shift and phase lock parameters also follow its implementation (MIT, see NOTICE.md)
 - [RVC-Android](https://github.com/ouor/RVC-Android): reference for RVC inference on Android
 
-**Voiceprint voice changing (MeanVC2)**
+**Voiceprint voice changing**
 - [MeanVC2](https://github.com/ASLP-lab/MeanVC2): experimental voiceprint engine, zero-shot streaming voice conversion (ASLP-lab, code and weights Apache-2.0), models downloaded on demand
 - [MeanVC2-ONNX](https://github.com/kiarina/meanvc2_onnx): ONNX export of MeanVC2 (kiarina, Apache-2.0); MicMask's MeanVC2 streaming inference and voiceprint extraction are ported line by line from its meanvc2_onnx
-- [Speaker encoder (UniSpeech)](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification): WavLM-Large + ECAPA-TDNN speaker verification model used to extract voice models (Microsoft, CC BY-SA 3.0; exported to ONNX and int8-quantized by kiarina), downloaded on demand, not shipped in the APK
-- [WavLM](https://github.com/microsoft/unilm/tree/master/wavlm): WavLM-Large speech representation model used by the speaker encoder (Copyright (c) Microsoft Corporation, MIT)
 - [Vocos](https://github.com/gemelo-ai/vocos): vocoder used by MeanVC2 (Copyright (c) 2023 Charactr Inc., MIT)
+- [WavLM](https://github.com/microsoft/unilm/tree/master/wavlm): WavLM-Large speech representation model used by the speaker encoder (Copyright (c) Microsoft Corporation, MIT)
+- [Speaker encoder (UniSpeech)](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification): WavLM-Large + ECAPA-TDNN speaker verification model used to extract voice models (Microsoft, CC BY-SA 3.0; exported to ONNX and int8-quantized by kiarina), downloaded on demand, not shipped in the APK
+
+**Text to speech**
+- [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS): text to speech
 
 **Pitch extraction and voice processing**
 - [FCPE](https://github.com/CNChTu/FCPE): optional fast pitch extraction model (MIT), converted to ONNX and quantized by MicMask, downloaded on demand
 - [Alkove](https://github.com/alkove-ai/alkove): optional voice focus (on-device target speaker extraction, Apache-2.0); native library ships in the APK, models downloaded on demand
 
-**Text to speech**
-- [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS): text to speech
-
 **Inference runtime**
+- [LiteRT](https://github.com/google-ai-edge/LiteRT): Google's on-device inference engine (Apache-2.0); the Dimensity NPU vocoder (in testing) uses it to run on the MediaTek NPU
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime): on-device inference engine
 
 **System permissions and injection**

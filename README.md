@@ -115,29 +115,30 @@ MicMask **不附带任何音色模型**。在「设置 → 模型仓库」填写
 
 ## 致谢
 
-按功能分组，组内按重要性排列（与 App「关于 → 参考项目」一致）。
+按功能分组（与 App「关于 → 参考项目」一致）。
 
-**RVC 实时变声**
-- [atri-vc](https://github.com/spider996/atri-vc)：本项目的起点，实时 RVC 安卓实现
+**实时变声**
 - [RVC WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)：Retrieval-based Voice Conversion 音色转换
+- [atri-vc](https://github.com/spider996/atri-vc)：本项目的起点，实时 RVC 安卓实现
 - [mobile-rvc](https://github.com/nasuiyile/mobile-rvc)：手机端实时变声参考；原生 NEON fp16 声码器内核移植自该项目，响度跟随、共振峰偏移、相位锁定三项参数也参考了它的实现（MIT，声明见 NOTICE.md）
 - [RVC-Android](https://github.com/ouor/RVC-Android)：安卓端 RVC 推理方案参考
 
-**声纹变声（MeanVC2）**
+**声纹变声**
 - [MeanVC2](https://github.com/ASLP-lab/MeanVC2)：实验性的声纹变声引擎，零样本流式音色转换（ASLP-lab，代码与权重 Apache-2.0），模型按需下载
 - [MeanVC2-ONNX](https://github.com/kiarina/meanvc2_onnx)：MeanVC2 的 ONNX 导出（kiarina，Apache-2.0）；MicMask 的 MeanVC2 流式推理与声纹提取逐行移植自其 meanvc2_onnx
-- [说话人编码器（UniSpeech）](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification)：提取音色模型用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发
-- [WavLM](https://github.com/microsoft/unilm/tree/master/wavlm)：说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）
 - [Vocos](https://github.com/gemelo-ai/vocos)：MeanVC2 使用的声码器（Copyright (c) 2023 Charactr Inc.，MIT）
+- [WavLM](https://github.com/microsoft/unilm/tree/master/wavlm)：说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）
+- [说话人编码器（UniSpeech）](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification)：提取音色模型用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发
+
+**文字转语音**
+- [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)：文本转语音
 
 **音高提取与人声处理**
 - [FCPE](https://github.com/CNChTu/FCPE)：可选的快速音高提取模型（MIT），由 MicMask 转成 ONNX 并量化，按需下载
 - [Alkove](https://github.com/alkove-ai/alkove)：可选的声纹聚焦（端侧目标人声提取，Apache-2.0），原生库随 APK，模型按需下载
 
-**文字转语音**
-- [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)：文本转语音
-
 **推理运行时**
+- [LiteRT](https://github.com/google-ai-edge/LiteRT)：Google 端侧推理引擎（Apache-2.0），天玑 NPU 声码器（测试中）经它调用联发科 NPU
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime)：端侧推理引擎
 
 **系统权限与注入**

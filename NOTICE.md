@@ -278,6 +278,7 @@ VB-CABLE A+B、C+D 不可分发，MicMask 不附带。VB-CABLE 不是 GPL 软件
 | WebRTC AEC3（经 webrtc-aec3-kmp）及其包含的 Abseil / JsonCpp / Ooura FFT | BSD-3-Clause + 专利授权 / Apache-2.0 / MIT 或公有领域 / Ooura 许可（见上文） |
 | Alkove SDK `ai.alkove:alkove`（含 libalkove.so）与 Focus / Cue / Timbre 模型权重（声纹聚焦按需下载，不随 APK 分发） | Apache-2.0（Focus 派生自 GTCRN，MIT；文本表 Unicode License v3；见上文） |
 | TTS 前端数据表（GPT-SoVITS / pypinyin / g2pW / chinese-roberta 词表） | MIT / MIT / Apache-2.0 / Apache-2.0 |
+| LiteRT `com.google.ai.edge.litert:litert:2.4.2` 与 `litert-npu-runtime-mediatek:2.4.2`：天玑 NPU 声码器（测试中）的推理运行时与联发科 NPU 调度库（NeuronAdapter 用手机系统自带的，不随包） | Apache-2.0 |
 | ONNX Runtime | MIT |
 | Shizuku API / Provider | Apache-2.0 |
 | VirtuMic：Magisk 系统权限模块的安装入口与 priv-app / privapp-permissions 结构（tools/magisk-module） | MIT（见上文） |
