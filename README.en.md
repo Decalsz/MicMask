@@ -69,12 +69,12 @@ Detailed steps, parameter explanations and troubleshooting are in the **[user ma
 | --- | --- |
 | Android | 8.0 or later; Shizuku injection mode needs Android 10 or later |
 | Architecture | arm64-v8a only |
-| Processor | Tested on Snapdragon 8 Gen 3; on mid-range chips use the 0.5 s power-saving tier; NPU acceleration is available on Snapdragon |
+| Processor | Tested on Snapdragon 8 Gen 3 and Dimensity 9400 / 9500; on mid-range chips use the 0.5 s power-saving tier; NPU acceleration is available on both Snapdragon and Dimensity |
 | Other | Real-time injection needs Shizuku; headphones are recommended |
 
 ## Known limitations
 
-- The ~300 ms end-to-end figure was measured on Snapdragon 8 Gen 3 in the Standard tier; other phones may have higher latency, and the app drops to the power-saving tier automatically when performance is insufficient.
+- The ~300 ms end-to-end figure was measured on Snapdragon 8 Gen 3 in the Standard tier; with the NPU on, Dimensity 9400 / 9500 are in the same class as Snapdragon 8 Gen 3 (in-app status latency about 610–690 ms, see the NPU section). Other phones may have higher latency, and the app drops to the power-saving tier automatically when performance is insufficient.
 - Quantized models lose some quality compared with the desktop versions.
 - Using the speaker may cause howling; please wear headphones.
 - On some phones the system audio policy does not allow injection, so real-time voice changing is unavailable (use Normal Mode record-and-play instead).
@@ -94,10 +94,11 @@ From the 2.1 beta, AI real-time voice changing can offload part of the inference
 - **Vocoder**: Auto / ORT / NEON fp16 / NPU. Auto measures the options and takes the fastest; NEON fp16 needs ARMv8.2 half-precision instructions.
 - **HuBERT on NPU**: a separate switch; on first use the model is rewritten and compiled on the device, and it stays on the CPU if it is not faster or fails verification.
 - **NPU components**: the Qualcomm QNN runtime is released under Qualcomm's own license, is not part of MicMask's open-source code and is not distributed in the APK or repository; on first enable, with your consent, the official packages are downloaded from Maven Central or its mirror in mainland China and verified one by one.
-- Supported Snapdragon platforms are matched to their HTP version (V68–V81) by SoC. MediaTek and other non-Snapdragon chips use the CPU only: on the Dimensity 9300 family both NNAPI and WebGPU measured slower than the CPU, so they are not used.
+- Supported Snapdragon platforms are matched to their HTP version (V68–V81) by SoC.
+- Dimensity (Android 12 or later, in testing): the vocoder, HuBERT and pitch (RMVPE) can run on the Dimensity NPU (via Google LiteRT on the MediaTek NPU). With all of them on, measured in-app status latency was 688 ms foreground / 666 ms background on a OnePlus (Dimensity 9400, MT6991) and 682 ms / 668 ms on a Xiaomi (Dimensity 9500, MT6993), on par with a vivo X100 (Snapdragon 8 Gen 3) at 610–646 ms / 618–637 ms; before the NPU the two Dimensity phones measured 827–986 ms and 857 ms in the foreground. The NPU path is not yet measured on Dimensity 9300 or lower; NNAPI and WebGPU measured slower than the CPU on the Dimensity 9300 family, so they are not used. Other chips use the CPU only.
 - On errors or failed verification the app falls back to the CPU path automatically, so audio keeps playing.
 
-Per-device measurements, logs and conversion scripts are in [qnntest/results](qnntest/results/README.md). The headline latency is still "about 300 ms on Snapdragon 8 Gen 3, Standard tier"; for other phones, trust your own benchmark.
+Per-device measurements, logs and conversion scripts are in [qnntest/results](qnntest/results/README.md). Latency figures: about 300 ms end to end on Snapdragon 8 Gen 3, Standard tier; in-app status latency about 610–690 ms on both Snapdragon 8 Gen 3 and Dimensity 9400 / 9500 (NPU on). For other phones, trust your own benchmark.
 
 ## Building from source
 

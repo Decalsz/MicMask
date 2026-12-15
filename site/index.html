@@ -102,7 +102,7 @@
     "name": "对手机有什么要求？",
     "acceptedAnswer": {
      "@type": "Answer",
-     "text": "64 位 Android 手机，安装需要 Android 8.0 及以上，Shizuku 注入模式需要 Android 10 及以上。AI 实时变声对 CPU 要求较高：骁龙 8 Gen 3 等旗舰可以跑标准档，中端芯片建议用省电档 0.5 秒。"
+     "text": "64 位 Android 手机，安装需要 Android 8.0 及以上，Shizuku 注入模式需要 Android 10 及以上。AI 实时变声对算力要求较高：骁龙 8 Gen 3、天玑 9400（开 NPU）等旗舰可以跑标准档，中端芯片建议用省电档 0.5 秒。"
     }
    },
    {
@@ -901,7 +901,7 @@ html[data-platform="win"] .not-win { display: none !important; }
             <div><span data-i18n="ft.lat.ret">检索</span><u style="--w:4%"></u><em>3ms</em></div>
           </div>
         </div>
-        <p class="fineprint" data-i18n="ft.lat.fine">骁龙 8 Gen 3 标准档实测，其他机型可能更高。</p>
+        <p class="fineprint" data-i18n="ft.lat.fine">骁龙 8 Gen 3 标准档实测；天玑 9400 / 9500 开 NPU 后与骁龙 8 Gen 3 同档，其他机型可能更高。</p>
       </div>
 
       <div class="card">
@@ -1041,7 +1041,7 @@ html[data-platform="win"] .not-win { display: none !important; }
       </details>
       <details>
         <summary data-i18n="fq.2q">对手机有什么要求？</summary>
-        <p data-i18n="fq.2a">64 位 Android 手机，安装需要 Android 8.0 及以上，Shizuku 注入模式需要 Android 10 及以上。AI 实时变声对 CPU 要求较高：骁龙 8 Gen 3 等旗舰可以跑标准档，中端芯片建议用省电档 0.5 秒。2.1 测试版起，骁龙平台还可以开 NPU 加速，「性能测试」会自动选出本机最快的配置。</p>
+        <p data-i18n="fq.2a">64 位 Android 手机，安装需要 Android 8.0 及以上，Shizuku 注入模式需要 Android 10 及以上。AI 实时变声对算力要求较高：骁龙 8 Gen 3、天玑 9400（开 NPU）等旗舰可以跑标准档，中端芯片建议用省电档 0.5 秒。骁龙平台（2.1 起）和天玑平台（2.1.4 起，Android 12 及以上）都可以开 NPU 加速，实测天玑 9400 / 9500 开 NPU 后延迟与骁龙 8 Gen 3 相当；「性能测试」会自动选出本机最快的配置。</p>
       </details>
       <details>
         <summary data-i18n="fq.3q">需要把 QQ 装进虚拟机吗？</summary>
@@ -1200,7 +1200,7 @@ html[data-platform="win"] .not-win { display: none !important; }
     "ft.lat.e2e": "end-to-end",
     "ft.lat.syn": "Synthesis",
     "ft.lat.ret": "Retrieval",
-    "ft.lat.fine": "Measured on Snapdragon 8 Gen 3, standard tier. Latency may be higher on other devices.",
+    "ft.lat.fine": "Measured on Snapdragon 8 Gen 3, standard tier; Dimensity 9400 / 9500 with the NPU on are in the same class. Latency may be higher on other devices.",
     "ft.vm.t": "No virtual machine or app cloning",
     "ft.vm.p": "Use the QQ, WeChat and games already on your phone. No virtual machine or dual-app container, so your accounts and setup stay untouched.",
     "ft.local.t": "Truly on-device AI",
@@ -1267,7 +1267,7 @@ html[data-platform="win"] .not-win { display: none !important; }
     "fq.1q": "Do I need root?",
     "fq.1a": "No. MicMask works with the shell privileges granted through Shizuku — no bootloader unlock or flashing required.",
     "fq.2q": "What phone do I need?",
-    "fq.2a": "A 64-bit Android phone. Installing requires Android 8.0 or later, and Shizuku injection mode requires Android 10 or later. Real-time AI voice changing is CPU-heavy: flagships like the Snapdragon 8 Gen 3 can run the standard tier, while mid-range chips should use the 0.5 s battery saver tier. Starting with the 2.1 test builds, Snapdragon phones can also use NPU acceleration, and the performance test picks the fastest setup for your phone automatically.",
+    "fq.2a": "A 64-bit Android phone. Installing requires Android 8.0 or later, and Shizuku injection mode requires Android 10 or later. Real-time AI voice changing is compute-heavy: flagships like the Snapdragon 8 Gen 3 or Dimensity 9400 (NPU on) can run the standard tier, while mid-range chips should use the 0.5 s battery saver tier. Snapdragon (since 2.1) and Dimensity (since 2.1.4, Android 12 or later) phones can both use NPU acceleration, and Dimensity 9400 / 9500 with the NPU on measured on par with the Snapdragon 8 Gen 3; the performance test picks the fastest setup for your phone automatically.",
     "fq.3q": "Do I have to put QQ in a virtual machine?",
     "fq.3a": "No. Use your apps as they are — MicMask detects which app is recording and takes over its microphone automatically.",
     "fq.4q": "Does it cost anything?",

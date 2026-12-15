@@ -1853,7 +1853,6 @@
   "极限": "emergency",
   "{0}：骁龙 8 Gen 3 及以上": "{0}: Snapdragon 8 Gen 3 or newer",
   "{0}：低于骁龙 8 Gen 3 档次": "{0}: below Snapdragon 8 Gen 3 class",
-  "{0}：天玑等处理器，延迟可能更高": "{0}: Dimensity or other chip, latency may be higher",
   "{0}：型号未识别，按实时率看算力够用": "{0}: unknown model, RTF shows enough power",
   "{0}：型号未识别，实时率偏高": "{0}: unknown model, RTF is high",
   "{0}：型号未识别，变声时再按实时率判断": "{0}: unknown model, judged by RTF while running",
@@ -1892,7 +1891,6 @@
   "实时率 {0}，最近丢块 {1}：本机已到极限，调快档位没用。": "RTF {0}, {1} recent dropped blocks: this phone is at its limit; a faster tier won't help.",
   "实时率 {0}：本机已到极限，调快档位没用。": "RTF {0}: this phone is at its limit; a faster tier won't help.",
   "换更快档位：算力有余，块长越短延迟越低": "Use a faster tier: you have headroom, shorter blocks mean lower latency",
-  "延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上可在 1000 ms 以内）": "High latency here is mainly limited by the chip. The most effective fix is a more powerful phone (Snapdragon 8 Gen 3 or newer stays under 1000 ms in tests)",
   "用传音：把变声交给电脑或另一台手机": "Use Link: let a PC or another phone do the voice changing",
   "关闭省电模式": "Turn off power saving",
   "手机发热降频：建议先降温、关掉后台不用的应用，再看延迟": "Phone is hot and throttling: cool it down and close background apps first, then check latency again",
@@ -2240,5 +2238,8 @@
   "反馈提交失败": "Feedback not sent",
   "反馈服务暂时无法接收（405）。请到腾讯频道的「bug反馈」板块反馈，附上日志（日志页可导出）更好定位问题。": "The feedback service can't accept submissions right now (405). Please report it in the \"bug反馈\" (bug reports) section of our Tencent QQ Channel, and attach your logs (export them on the Logs page) to help us pin it down.",
   "去腾讯频道": "Open QQ Channel",
-  "传模型超时：注入服务长时间没有回应。请回到 App 前台再点开始；仍不行请重新激活 Shizuku（或重启手机）后再试。": "Model transfer timed out: the injection service hasn't responded for a long time. Bring the app to the foreground and tap Start again; if it still fails, reactivate Shizuku (or restart your phone) and try again."
+  "传模型超时：注入服务长时间没有回应。请回到 App 前台再点开始；仍不行请重新激活 Shizuku（或重启手机）后再试。": "Model transfer timed out: the injection service hasn't responded for a long time. Bring the app to the foreground and tap Start again; if it still fails, reactivate Shizuku (or restart your phone) and try again.",
+  "{0}：天玑 9400 及以上（建议开 NPU）": "{0}: Dimensity 9400 or newer (NPU recommended)",
+  "{0}：低于天玑 9400 档次或其他处理器，延迟可能更高": "{0}: below Dimensity 9400 class or another chip, latency may be higher",
+  "延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上、天玑 9400 及以上开 NPU 可在 1000 ms 以内）": "High latency here is mainly limited by the chip. The most effective fix is a more powerful phone (measured under 1000 ms on Snapdragon 8 Gen 3 or newer, and on Dimensity 9400 or newer with the NPU on)."
 }

@@ -4,7 +4,8 @@ package com.taocrypt.micmask
  * 「延迟太高？」自检的判断规则（latency-help）。纯 Kotlin、不依赖 Android，便于 JVM 单测；
  * 采集见 LatencyProbe（Android），界面文案见 ui2/LatencyHelp.kt（这里只出枚举，不调 tr()）。
  *
- * 口径（用户实测）：骁龙 8 Gen 3 及以上可做到面板显示延迟 1000 ms 以内；天玑等其他处理器可能更高。
+ * 口径（用户实测，12-12～12-13 开 NPU 后）：骁龙 8 Gen 3 及以上、天玑 9400 及以上（MT6991 / MT6993，开 NPU）都可做到面板显示延迟 1000 ms 以内
+ * （实测约 610–690 ms：vivo X100 8 Gen3 前台 610–646 ms；OnePlus MT6991 688 / 后台 666 ms；Xiaomi MT6993 682 / 后台 668 ms）；更低档的天玑与其他处理器可能更高。
  */
 object LatencyRules {
     /** 实时率低于它而延迟高 → 算力够，延迟来自块长 / 缓冲，建议换更快档位 */
@@ -55,7 +56,9 @@ enum class ChipTier {
     SD8G3_PLUS,
     /** 低于骁龙 8 Gen 3 档次的骁龙 */
     SNAPDRAGON_LOWER,
-    /** 天玑 / 联发科 */
+    /** 天玑 9400 及以上（MT6991 / MT6993 …，开 NPU 实测与骁龙 8 Gen 3 同档） */
+    MTK_9400_PLUS,
+    /** 其他天玑 / 联发科 */
     MEDIATEK,
     /** 其他厂商（Exynos、Tensor、麒麟、紫光展锐…） */
     OTHER,
@@ -65,6 +68,7 @@ enum class ChipTier {
 object ChipRule {
     private val SM = Regex("sm(\\d{4})")
     private val MT = Regex("mt\\d{4}")
+    private val MT_NUM = Regex("mt(\\d{4})")
     /** board / hardware 代号 */
     private val HIGH_CODE = setOf("pineapple", "sun", "canoe")
     private val LOW_CODE = setOf("kalama", "taro", "lahaina", "kona", "msmnile", "sdm845", "cape", "ukee", "cliffs", "crow", "parrot",
@@ -81,15 +85,16 @@ object ChipRule {
         if (parts.any { it in HIGH_CODE }) return ChipTier.SD8G3_PLUS
         if (parts.any { it in LOW_CODE }) return ChipTier.SNAPDRAGON_LOWER
         val mfr = socManufacturer.orEmpty().lowercase()
+        MT_NUM.find(all)?.groupValues?.get(1)?.toIntOrNull()?.let { n -> if (n in 6991..6999) return ChipTier.MTK_9400_PLUS }
         if (MT.containsMatchIn(all) || mfr.contains("mediatek") || mfr == "mtk" || all.contains("mediatek")) return ChipTier.MEDIATEK
         if (listOf("exynos", "s5e", "tensor", "gs101", "gs201", "zuma", "kirin", "hi36", "unisoc", "spreadtrum", "ums", "samsung", "google", "hisilicon")
                 .any { all.contains(it) || mfr.contains(it) }) return ChipTier.OTHER
         return ChipTier.UNKNOWN
     }
 
-    /** 芯片是否是延迟偏高的主要限制：低于 8 Gen 3 档次 / 天玑等；未知型号按实时率 */
+    /** 芯片是否是延迟偏高的主要限制：低于 8 Gen 3 档次 / 天玑 9400 以下等；未知型号按实时率 */
     fun limited(tier: ChipTier, rtf: Float?): Boolean = when (tier) {
-        ChipTier.SD8G3_PLUS -> false
+        ChipTier.SD8G3_PLUS, ChipTier.MTK_9400_PLUS -> false
         ChipTier.UNKNOWN -> rtf != null && rtf >= LatencyRules.RTF_UNKNOWN_CHIP
         else -> true
     }
@@ -158,7 +163,7 @@ data class SlowAppInfo(val pkg: String, val dropPct: Int, val bigMhz: Int, val f
 enum class LatItem { CHIP, THERMAL, POWER, MEMORY, CPU, RUNTIME, OUTPUT, BACKGROUND }
 
 enum class LatReason {
-    CHIP_HIGH, CHIP_LOWER, CHIP_OTHER, CHIP_UNKNOWN_OK, CHIP_UNKNOWN_SLOW, CHIP_UNKNOWN,
+    CHIP_HIGH, CHIP_MTK_HIGH, CHIP_LOWER, CHIP_OTHER, CHIP_UNKNOWN_OK, CHIP_UNKNOWN_SLOW, CHIP_UNKNOWN,
     THERMAL_OK, THERMAL_HOT, THERMAL_NA,
     POWER_OK, POWER_SAVE, BATTERY_LOW, BATTERY_OPT_ON,
     MEM_OK, MEM_LOW,
@@ -237,6 +242,7 @@ object LatencyAdvisor {
         // 芯片
         f += when (chip) {
             ChipTier.SD8G3_PLUS -> LatFinding(LatItem.CHIP, LatLevel.OK, listOf(LatReason.CHIP_HIGH))
+            ChipTier.MTK_9400_PLUS -> LatFinding(LatItem.CHIP, LatLevel.OK, listOf(LatReason.CHIP_MTK_HIGH))
             ChipTier.SNAPDRAGON_LOWER -> LatFinding(LatItem.CHIP, if (high) LatLevel.BAD else LatLevel.WARN, listOf(LatReason.CHIP_LOWER))
             ChipTier.MEDIATEK, ChipTier.OTHER -> LatFinding(LatItem.CHIP, if (high) LatLevel.BAD else LatLevel.WARN, listOf(LatReason.CHIP_OTHER))
             ChipTier.UNKNOWN -> when {

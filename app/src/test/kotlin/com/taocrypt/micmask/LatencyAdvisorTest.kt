@@ -24,6 +24,9 @@ class LatencyAdvisorTest {
         assertEquals(ChipTier.SNAPDRAGON_LOWER, ChipRule.classify(null, null, "qcom", "kalama"))
         assertEquals(ChipTier.MEDIATEK, ChipRule.classify("Mediatek", "MT6989", "mt6989", "k6989v1_64"))
         assertEquals(ChipTier.MEDIATEK, ChipRule.classify(null, null, "mt6895", null))
+        assertEquals(ChipTier.MTK_9400_PLUS, ChipRule.classify("Mediatek", "MT6991", "mt6991", null))  // 天玑 9400
+        assertEquals(ChipTier.MTK_9400_PLUS, ChipRule.classify(null, "MT6993", null, null))            // 天玑 9500
+        assertFalse(ChipRule.limited(ChipTier.MTK_9400_PLUS, 0.8f))
         assertEquals(ChipTier.OTHER, ChipRule.classify("Samsung", "s5e9945", "s5e9945", null))
         assertEquals(ChipTier.UNKNOWN, ChipRule.classify(null, null, "qcom", "foo"))
     }

@@ -78,8 +78,9 @@ private fun conclusion(f: LatFinding, s: LatencySnapshot): String {
     return when (f.item) {
         LatItem.CHIP -> when (f.reasons.first()) {
             LatReason.CHIP_HIGH -> tr("{0}：骁龙 8 Gen 3 及以上", chip)
+            LatReason.CHIP_MTK_HIGH -> tr("{0}：天玑 9400 及以上（建议开 NPU）", chip)
             LatReason.CHIP_LOWER -> tr("{0}：低于骁龙 8 Gen 3 档次", chip)
-            LatReason.CHIP_OTHER -> tr("{0}：天玑等处理器，延迟可能更高", chip)
+            LatReason.CHIP_OTHER -> tr("{0}：低于天玑 9400 档次或其他处理器，延迟可能更高", chip)
             LatReason.CHIP_UNKNOWN_OK -> tr("{0}：型号未识别，按实时率看算力够用", chip)
             LatReason.CHIP_UNKNOWN_SLOW -> tr("{0}：型号未识别，实时率偏高", chip)
             else -> tr("{0}：型号未识别，变声时再按实时率判断", chip)
@@ -141,7 +142,7 @@ private fun tipText(t: LatTip, s: LatencySnapshot) = when (t) {
     } ?: tr("某个应用在前台录音时被系统限频，变声跟不上")
     LatTip.THROTTLED -> tr("手机发热降频：建议先降温、关掉后台不用的应用，再看延迟")
     LatTip.FASTER_TIER -> tr("换更快档位：算力有余，块长越短延迟越低")
-    LatTip.CHIP_UPGRADE -> tr("延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上可在 1000 ms 以内）")
+    LatTip.CHIP_UPGRADE -> tr("延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上、天玑 9400 及以上开 NPU 可在 1000 ms 以内）")
     LatTip.USE_LINK -> tr("用传音：把变声交给电脑或另一台手机")
     LatTip.POWER_SAVE_OFF -> tr("关闭省电模式")
     LatTip.COOL_DOWN -> tr("降温：摘手机壳、别边充边玩、远离热源")
