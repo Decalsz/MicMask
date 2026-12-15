@@ -1641,7 +1641,7 @@ private fun VoiceItem(vm: MainViewModel, st: UiState, v: String, handle: Modifie
 
 /**
  * 导出音色（phone15）：存成「导入模型」能直接导入的 zip（SAF 保存或系统分享）。
- * 导出前提示版权；可选带上基础模型（HuBERT / RMVPE）。QNN 库与本机缓存不打包（见 MainViewModel.voiceExportFiles）。
+ * 导出前提示版权；可选带上基础模型（HuBERT / RMVPE；该音色音高算法选 FCPE 时另含 FCPE）。QNN 库与本机缓存不打包（见 MainViewModel.voiceExportFiles）。
  */
 @Composable
 private fun VoiceExportDialog(vm: MainViewModel, v: String, onDismiss: () -> Unit) {
@@ -1653,6 +1653,9 @@ private fun VoiceExportDialog(vm: MainViewModel, v: String, onDismiss: () -> Uni
     val hasCfg = remember(v) { cfgOn && vm.vcfgHas(v) }
     var withCfg by remember { mutableStateOf(false) }
     val mb = remember(withBase) { vm.voiceExportBytes(v, withBase) / 1048576f }
+    // round7：基础模型大小按实际要打包的文件算（选 FCPE 时含 FCPE）
+    val baseFcpe = remember(v) { vm.voiceExportBase(v).names.contains(com.taocrypt.micmask.ModelStore.FCPE) }
+    val baseMb = remember(v) { (vm.voiceExportBytes(v, true) - vm.voiceExportBytes(v, false)) / 1048576f }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         // 先关弹窗再 launch 会让这个 launcher 随弹窗一起注销，选完位置收不到结果：SAF 已建好空文件，导出却从没开始（0 B zip）
         if (uri != null) vm.exportVoiceTo(v, uri, withBase, withCfg && hasCfg)
@@ -1664,7 +1667,8 @@ private fun VoiceExportDialog(vm: MainViewModel, v: String, onDismiss: () -> Uni
         Column {
             Text(tr("「{0}」约 {1} MB", vm.voiceLabel(v), "%.1f".format(mb)), fontSize = 14.sp)
             SwitchPreference(checked = withBase, onCheckedChange = { withBase = it }, title = tr("同时打包基础模型"),
-                summary = tr("HuBERT / RMVPE，约 210 MB；对方还没有基础模型时才需要"))
+                summary = if (baseFcpe) tr("HuBERT / RMVPE / FCPE（该音色音高算法是 FCPE），约 {0} MB；对方还没有基础模型时才需要", "%.0f".format(baseMb))
+                    else tr("HuBERT / RMVPE（选 FCPE 音高算法时另含 FCPE），约 {0} MB；对方还没有基础模型时才需要", "%.0f".format(baseMb)))
             if (cfgOn) SwitchPreference(checked = withCfg && hasCfg, onCheckedChange = { withCfg = it }, enabled = hasCfg, title = tr("附带该音色的配置"),
                 summary = if (hasCfg) tr("音高、共振峰、检索、保护、响度、增益、音高算法、相位锁定；对方导入后自动用这套设置")
                     else tr("这个音色还没有单独配置"))

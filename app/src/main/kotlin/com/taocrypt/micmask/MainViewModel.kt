@@ -3611,7 +3611,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 导出包 = 「导入模型」能直接吃的 zip：音色的流式合成器（<音色>_stream[_b50]_<qdq|fp32|d8|compat>.onnx）、
      * 检索索引（<音色>_stream_index.bin）、说明文件 micmask-voice.json（显示名、文件清单、导出版本）。
-     * 可选带上基础模型（HuBERT / RMVPE，导入方没有时才需要）。
+     * 可选带上基础模型（HuBERT / RMVPE；该音色的音高算法是 FCPE 时另含 FCPE，见 [VoiceExportBase]；导入方没有时才需要）。
      * 本机生成的缓存（QNN 上下文 *.ctx.onnx、NEON 拆分前半图 *.pre.onnx、ORT 优化缓存 *.ort、测速结果）和 QNN 运行库一律不打包：
      * 文件名只按 VOICE_RE / INDEX_RE 精确匹配，另外再按关键字兜底排除。
      */
@@ -3619,8 +3619,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val bad = Regex("(?i)(qnn|htp|\\.ctx\\.|\\.pre\\.onnx$|\\.ort$|\\.so$|\\.part$|libQnn|cdsp)")
         val fs = ModelStore.voiceFiles(ctx, v).filter { it.length() > 1024 && !bad.containsMatchIn(it.name) }
             .distinctBy { it.name }.sortedBy { it.name }
-        val base = if (withBase) listOf(ModelStore.HUBERT, ModelStore.RMVPE).mapNotNull { ModelStore.locate(ctx, it) } else emptyList()
+        val base = if (withBase) voiceExportBase(v).names.mapNotNull { ModelStore.locate(ctx, it) } else emptyList()
         return fs + base
+    }
+    /**
+     * round7：该音色导出时用的音高算法——总开关开、该音色有单独配置且不是当前生效的音色时取它自己的配置，否则取全局（当前音色的配置就是全局值；
+     * 没有单独配置的音色切过去时沿用全局）
+     */
+    fun voiceF0Fcpe(v: String): Boolean {
+        val own = if (vcfgEnabled() && vcfgHas(v) && v != prefs.getString(VoiceCfg.KEY_ACTIVE, null)) vcfgGet(v) else null
+        return own?.let { it.f0 == "fcpe" } ?: aiF0Fcpe()
+    }
+    /** round7：导出音色要打包的基础模型文件名（本机有的）；选 FCPE 时 HuBERT + FCPE + RMVPE */
+    fun voiceExportBase(v: String): VoiceExportBase.Pick =
+        VoiceExportBase.pick(voiceF0Fcpe(v), { ModelStore.locate(ctx, it) != null }, ModelStore.HUBERT, ModelStore.RMVPE, ModelStore.FCPE)
+    /** 导出日志：打包了哪些基础模型 */
+    private fun voiceExportBaseLog(v: String, withBase: Boolean): String {
+        if (!withBase) return "基础模型=否"
+        val p = voiceExportBase(v)
+        return "基础模型=[${p.names.joinToString()}]（音高算法 ${if (voiceF0Fcpe(v)) "FCPE" else "RMVPE"}" +
+            (if (p.fcpeMissing) "，本机没有 ${ModelStore.FCPE}，只打包 HuBERT / RMVPE" else "") + "）"
     }
     fun voiceExportBytes(v: String, withBase: Boolean): Long = voiceExportFiles(v, withBase).sumOf { it.length() }
     fun voiceExportName(v: String): String {
@@ -3657,7 +3675,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(toast = tr("正在导出 {0}…", voiceLabel(v)))
         viewModelScope.launch(Dispatchers.IO) {
             val r = runCatching { ctx.contentResolver.openOutputStream(uri, "w")!!.use { writeVoiceZip(it, v, withBase, withCfg) } }
-            r.onSuccess { L.i("UI 导出音色 $v → $uri（$it 个文件，基础模型=${withBase} 音色配置=${withCfg && vcfgHas(v)}）") }.onFailure { L.e("导出音色 $v 失败", it) }
+            r.onSuccess { L.i("UI 导出音色 $v → $uri（$it 个文件，${voiceExportBaseLog(v, withBase)} 音色配置=${withCfg && vcfgHas(v)}）") }.onFailure { L.e("导出音色 $v 失败", it) }
             _state.value = _state.value.copy(toast = r.fold({ tr("已导出 {0}（{1} 个文件）", voiceLabel(v), it) }, { tr("导出失败：{0}", it.message) }))
         }
     }
@@ -3669,7 +3687,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(ctx.cacheDir, "voiceshare").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                 val f = File(dir, voiceExportName(v))
                 f.outputStream().use { writeVoiceZip(it, v, withBase, withCfg) }
-                L.i("UI 导出音色 $v 用于分享：${f.name} ${f.length() shr 20}MB（基础模型=${withBase} 音色配置=${withCfg && vcfgHas(v)}）")
+                L.i("UI 导出音色 $v 用于分享：${f.name} ${f.length() shr 20}MB（${voiceExportBaseLog(v, withBase)} 音色配置=${withCfg && vcfgHas(v)}）")
                 f
             }.onFailure { L.e("导出音色 $v 失败", it) }
             r.exceptionOrNull()?.let { e -> _state.value = _state.value.copy(toast = tr("导出失败：{0}", e.message)) }
