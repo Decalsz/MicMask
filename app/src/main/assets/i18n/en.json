@@ -2237,5 +2237,8 @@
   "也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后回 App 用「导入模型」导入。": "You can also download \"RVC base models\" (HuBERT, RMVPE, etc.) from the Downloads page on our website, then import them with \"Import model\".",
   "声纹变声": "Voiceprint voice changing",
   "Google 端侧推理引擎（Apache-2.0），天玑 NPU 声码器（测试中）经它调用联发科 NPU": "Google's on-device inference engine (Apache-2.0); the Dimensity NPU vocoder (in testing) uses it to run on the MediaTek NPU",
-  "点「仍然下载」后，在你关闭并重新打开 App 之前不会再提醒。": "After you tap \"Download anyway\", you won't be reminded again until you close and reopen the app."
+  "点「仍然下载」后，在你关闭并重新打开 App 之前不会再提醒。": "After you tap \"Download anyway\", you won't be reminded again until you close and reopen the app.",
+  "反馈提交失败": "Feedback not sent",
+  "反馈服务暂时无法接收（405）。请到腾讯频道的「bug反馈」板块反馈，附上日志（日志页可导出）更好定位问题。": "The feedback service can't accept submissions right now (405). Please report it in the \"bug反馈\" (bug reports) section of our Tencent QQ Channel, and attach your logs (export them on the Logs page) to help us pin it down.",
+  "去腾讯频道": "Open QQ Channel"
 }
