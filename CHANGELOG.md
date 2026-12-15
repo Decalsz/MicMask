@@ -7,6 +7,12 @@
 ## [未发布]
 
 - 「指定 App」也覆盖应用分身（Shizuku / ROOT / 系统权限模式）：以前只按主空间的 uid 接管，MIUI 双开（用户 999）、系统克隆档案、ColorOS / vivo 应用分身里的同一个 App 用的是另一个 uid，选了它也变不了声（「自动识别范围」和进程内供音模块本来就覆盖）。现在每次开始变声，注入进程把每个目标包在所有系统用户下已安装的 uid 都加进注入规则；变声中才出现的分身 uid（开麦时按 appId 认出）会补进规则并重新接管一次。日志「注入目标：com.tencent.mm → uid 10234,99910234」逐包列出 uid（见 docs/lag-prompt.md「指定 App 覆盖应用分身」）。平行空间等虚拟空间类双开不支持。**未真机验证**。纯逻辑附 JVM 单测 CloneUidsTest（6 项）
+- 新增（实验，合并自 feat/meanvc2）：MeanVC2「声纹音色」引擎。零样本流式音色转换（ASLP-lab MeanVC2，代码与权重 Apache-2.0；流式推理与声纹提取逐行移植自 kiarina/meanvc2_onnx），模型从用户已启用的模型仓库 meanvc2/ 按需下载（hashes.json 校验 size + sha256，分片续传），不随 APK 分发、App 内不写地址。
+  - 实时变声：选声纹音色（*_mv2.emb，256 维）时 LiveRvc 交给 MeanVc2Live 推理（48k↔16k 流式重采样，ORT CPU int8）；开播预缓冲 300 ms、断流最多 +120 ms，不走 RVC 的 RvcPlayout；静音 10 s 暂停后再开口补喂最近 480 ms 输入。声纹 → 声纹可热切换（只换目标声纹），RVC ↔ 声纹仍停下重载。声纹音色下隐藏档位、线程、检索、推理后端等 RVC 专属设置；变调按引擎分开记（输出端 SOLA 流式移调，0 半音旁路）
+  - 「提取音色模型」页：录音 5–10 秒或选音频（只解前 60 s）→ 说话人编码器（WavLM-Large + ECAPA-TDNN，CC BY-SA 3.0，首次使用弹窗署名并须勾选已取得声音本人同意，按需下载）→ 存为声纹音色；结果可试听（内置 CC0 合成男声）。页面底部「MeanVC2 模型」卡片管理实时套装下载 / 删除。声纹音色可导出 / 导入
+  - 快捷录音悬浮窗（提取音色模型、音效包、本地音频导入共用）：录麦克风，或 Android 10+ 用 MediaProjection 录其他 App 的声音（新增权限 FOREGROUND_SERVICE_MEDIA_PROJECTION）；录到静音时提示并可「改用麦克风」
+  - 音色列表加 RVC / MeanVC2 标签，小于 1 MB 显示 KB；NOTICE.md 与关于页加 MeanVC2、MeanVC2-ONNX、Vocos、WavLM、说话人编码器署名，notices/ 加对应许可全文
+  - 仅部分真机试用（vivo V2329A 提取声纹长音频 OOM 已修），实时变声断流 / 延迟**未全面真机验证**。纯逻辑附 JVM 单测 SolaPitchShifterTest、VoiceCfgSemisTest、SizeFmtTest
 
 ## [2.1.4-alpha.8] - 2026-12-13
 

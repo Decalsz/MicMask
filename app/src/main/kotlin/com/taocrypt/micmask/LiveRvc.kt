@@ -626,6 +626,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     @Volatile private var lastOverWarn = 0L
     /** 给 UI 状态行：blk 块长 / feat syn lag 中位 / fp95 sp95 lp95 / over 超预算块 / n 推理块 / drop 丢块 / gated 静音块（键:值;） */
     @Synchronized fun perf(): String {
+        mv2?.takeIf { it.loaded }?.let { return it.perf() }
         if (wLag.isEmpty()) return "blk:${BLOCK * 10};n:0;gated:$gated;drop:$dropped"
         return "blk:${BLOCK * 10};feat:${pct(wFeat.toList(), .5)};syn:${pct(wSyn.toList(), .5)};lag:${pct(wLag.toList(), .5)};" +
             "fp95:${pct(wFeat.toList(), .95)};sp95:${pct(wSyn.toList(), .95)};lp95:${pct(wLag.toList(), .95)};work:${pct(wWork.toList(), .5)};over:$nOver;n:$nBlocks;drop:$dropped;gated:$gated" +
@@ -746,10 +747,35 @@ class LiveRvc(private val open0: (String) -> Any?) {
         }
     }
 
+    // ---------------------------------------------------------------- MeanVC2（feat/meanvc2 P1）
+    /** 声纹音色（shell 收到 mv2_voice.emb）时由 [MeanVc2Live] 代管推理；RVC 音色时为 null */
+    private var mv2: MeanVc2Live? = null
+    /** 当前送来的是声纹音色 */
+    val mv2Voice: Boolean get() = open0(MeanVc2Stream.SHELL_EMB) is File
+    val mv2Active: Boolean get() = mv2?.loaded == true
+
+    private fun mv2Load(onLog: (String) -> Unit) {
+        // RVC 合成器先关掉省内存（HuBERT / 音高留着，切回 RVC 音色时只重载合成器）
+        if (netG != null || voc != null || parkedVoc != null) {
+            // 合并 alpha.8：卡顿退避中暂停的 NPU 声码器（parkedVoc）一并关掉
+            runCatching { voc?.close() }; voc = null; runCatching { parkedVoc?.close() }; parkedVoc = null; runCatching { netG?.closeOwned() }; netG = null
+            curName = null; loadComplete = false; index = null
+            L.i("live 切到 MeanVC2 声纹音色：关闭 RVC 合成器")
+        }
+        val m = mv2 ?: MeanVc2Live(2).also { mv2 = it }
+        m.load({ g -> MeanVc2Stream.SHELL[g]?.let { open0(it) as? File } }, open0(MeanVc2Stream.SHELL_EMB) as File, onLog)
+        // 注入服务的预缓冲 = 回调值 + 80 ms → 开播量 MeanVc2Live.PRIME_MS（P1 断流修复：200 → 300 ms）
+        onConfig?.invoke(MeanVc2Live.PRIME_MS - 80)
+    }
+
+    private fun mv2Drop() { mv2?.let { it.release(); mv2 = null; L.i("live 切回 RVC 音色：释放 MeanVC2") } }
+
     /** force=true：忽略缓存重新测速（「性能测试」按钮） */
     fun load(onLog: (String) -> Unit, force: Boolean = false) {
         val loadStart = System.nanoTime()
         if (!running && pump != null) awaitStoppedWork()
+        if (mv2Voice) { check(!running) { "推理运行中不能重载" }; mv2Load(onLog); return }
+        mv2Drop()
         // after-211：按会话降档记录沿用了大块长、而记录已清掉（停止变声后重新开始）→ 重新加载回测速选的档位
         if (netG != null && loadComplete && !force && !temporaryTier && !(resumedTier && sessionTier == null)) {
             if (CpuPin.qualcomm) L.i("RVC_STARTUP path=resident-reuse loadMs=${(System.nanoTime() - loadStart) / 1_000_000}")
@@ -1362,6 +1388,12 @@ class LiveRvc(private val open0: (String) -> Any?) {
     fun start() {
         if (running) return
         if (pump != null) awaitStoppedWork()
+        mv2?.takeIf { it.loaded }?.let { m ->
+            val o = checkNotNull(io) { "没有音频接口" }
+            running = true; startT = System.nanoTime()
+            m.start(o, { gateDb }, { semis })
+            return
+        }
         if (temporaryTier) load({})
         originalStandard = null; tierTrial.reset(); trialEvidence = null; tierOverload.clear()
         // A prepared graph may have waited idle before this start. Verify its workers on the control thread.
@@ -1539,6 +1571,20 @@ class LiveRvc(private val open0: (String) -> Any?) {
      * 返回 null = 已换上；"" = 被新的切换取代，什么都不用做；其他 = 不能热切换的原因，调用方退回「停下重载」。
      */
     fun hotSwap(onLog: (String) -> Unit, onLive: () -> Unit, stale: () -> Boolean): String? {
+        // P3：声纹 → 声纹 只换目标声纹（推理线程里 setTarget，补喂防断流）；RVC ↔ 声纹 引擎不同，走冷启动
+        val m = mv2
+        if (m != null || mv2Voice) {
+            if (m == null || !m.loaded) return "RVC → MeanVC2 声纹音色需要换引擎，停下重载"
+            val f = open0(MeanVc2Stream.SHELL_EMB) as? File ?: return "MeanVC2 声纹 → RVC 音色需要换引擎，停下重载"
+            if (!running) return "推理没在运行"
+            if (stale()) return ""
+            onLog("切换声纹音色 …")
+            val t0 = System.nanoTime()
+            m.swap(f)
+            L.i("live 热切换：声纹音色已换上，用时 ${(System.nanoTime() - t0) / 1_000_000}ms")
+            onLive()
+            return null
+        }
         if (!running || netG == null || hubert == null || f0 == null) return "推理没在运行"
         val deadline = System.nanoTime() + 8_000_000_000L
         while (true) {
@@ -1823,6 +1869,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     }
 
     fun stop() {
+        mv2?.let { m -> if (m.loaded) { m.stop(); running = false; return } }
         if (running) L.i("live 停止：共 $blkSeq 块，丢 $dropped，静音 $gated" + if (spk.blocked > 0) "，声纹压低 ${spk.blocked}" else "")
         synchronized(trouble) {
             if (running) {
@@ -1858,6 +1905,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     }
 
     fun release() {
+        mv2Drop()
         if (featExec.isShutdown) {
             check(affinity.verifyReleased()) { "释放后线程亲和性核验失败：${affinity.report()}" }
             return
