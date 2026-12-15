@@ -237,7 +237,9 @@ object SoundBoard {
 
     fun displayName(ctx: Context, uri: Uri): String =
         runCatching { ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }
-            .getOrNull()?.substringBeforeLast('.') ?: "素材"
+            .getOrNull()?.substringBeforeLast('.')
+            ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment?.substringBeforeLast('.')   // 快捷录音交回的本地文件
+            ?: "素材"
 
     /** 从 SAF 导入；返回保存的素材 */
     fun importUri(ctx: Context, uri: Uri, pack: String = PACK_LOCAL): Sound {

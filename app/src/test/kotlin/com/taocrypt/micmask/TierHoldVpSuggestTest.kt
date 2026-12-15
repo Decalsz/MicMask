@@ -68,13 +68,13 @@ class TierHoldVpSuggestTest {
     }
 
     @Test fun sessionTierAppliesOnlyToAutoReloadOfSameGraph() {
-        val st = RvcSessionTier("atri48_stream_qdq.onnx", "atri48_stream_b50_qdq.onnx", 500)
-        assertTrue(st.applies("atri48_stream_qdq.onnx", tier = 0, fixedProfile = false, force = false, toAvailable = true))
-        assertFalse(st.applies("atri48_stream_fp32.onnx", 0, false, false, true))   // 测速选了别的合成器
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 1, false, false, true))    // 手动标准档
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 0, true, false, true))     // 有测速配置
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 0, false, true, true))     // 性能测试
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 0, false, false, false))   // 降后的合成器文件没了
+        val st = RvcSessionTier("micmask_stream_qdq.onnx", "micmask_stream_b50_qdq.onnx", 500)
+        assertTrue(st.applies("micmask_stream_qdq.onnx", tier = 0, fixedProfile = false, force = false, toAvailable = true))
+        assertFalse(st.applies("micmask_stream_fp32.onnx", 0, false, false, true))   // 测速选了别的合成器
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 1, false, false, true))    // 手动标准档
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 0, true, false, true))     // 有测速配置
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 0, false, true, true))     // 性能测试
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 0, false, false, false))   // 降后的合成器文件没了
         assertFalse(st.applies(null, 0, false, false, true))
     }
 

@@ -16,7 +16,7 @@ import java.nio.ByteOrder
  * 48k 重采样尾巴留在 CPU（perftest 实测带尾巴的图在天玑 NPU 上算错，2.6 dB）。区别：
  *  - 图直接写成 .tflite（手写 FlatBuffer），布局 NWC：z [1,1,T,C]，h<i> [1,1,L_i,s_i]（就是 har 原序，不用在 CPU 做多相重排），
  *    输出 y [1,1,T·upp,1]；只有 CONV_2D / TRANSPOSE_CONV / LEAKY_RELU / ADD / MUL / TANH，没有 TRANSPOSE、RESHAPE、SLICE。
- *    沙箱原型（onnx2tf 的同一模型 395 个算子 → 本写法 204 个）与 ORT CPU 对比 115.8 dB（丁真 40k）/ 110.6 dB（atri 48k）。
+ *    沙箱原型（onnx2tf 的同一模型 395 个算子 → 本写法 204 个）与 ORT CPU 对比 115.8 dB（丁真 40k）/ 110.6 dB（默认音色 48k）。
  *  - 不用下载组件：LiteRT 与联发科 dispatch / 编译插件随 App（Google Maven，Apache-2.0）；NeuronAdapter 用手机系统自带的。
  *  - 首次为某音色 + 块长在设备上编译（perftest 实测约 4 秒），编译缓存放 <拆分目录>/<stem>.mtk<T>_<版本>.cache/，之后约 0.1 秒加载。
  *  - 首次与 fp32 原生声码器比对（固定样本 + 滞回，阈值同 QnnVocoder），不通过就记结论不再试。

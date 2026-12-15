@@ -25,14 +25,15 @@ object RvcTuner {
     /** [defaultPinned] = 无测速配置时这台机器平时会绑大核（[RvcDefaultPin.plan] 的结果） */
     fun calLogic(defaultPinned: Boolean) = if (defaultPinned) CAL_LOGIC_PINNED else CAL_LOGIC
 
-    fun cacheKey(models: Map<String, File>, topology: CpuTopology, settings: String, logic: String = CAL_LOGIC): String {
+    /** [rename] 非空：按改名前的模型名 / 文件名算键（合成器标准名改名后迁移旧测速配置用，见 [SynthNames.legacyName]） */
+    fun cacheKey(models: Map<String, File>, topology: CpuTopology, settings: String, logic: String = CAL_LOGIC, rename: ((String) -> String)? = null): String {
         val parts = mutableListOf(Build.FINGERPRINT, Build.HARDWARE, Build.MODEL, Build.SUPPORTED_ABIS.joinToString(),
             BuildConfig.APPLICATION_ID, logic,
             OrtEnvironment.getEnvironment().version, "fp16=${NeonVocoder.fp16Supported()}",
             topology.key,
             Runtime.getRuntime().availableProcessors().toString())
         if (Build.VERSION.SDK_INT >= 31) parts += listOf(Build.SOC_MANUFACTURER, Build.SOC_MODEL)
-        return RvcProfileCache.key(parts, models, settings)
+        return RvcProfileCache.key(parts, models, settings, rename)
     }
 
     fun readCache(dir: File, key: String) = RvcProfileCache.read(dir, key)

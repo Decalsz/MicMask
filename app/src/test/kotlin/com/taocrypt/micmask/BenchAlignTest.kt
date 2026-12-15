@@ -39,7 +39,7 @@ class BenchAlignTest {
     }
 
     @Test fun calibrationIncludesDefaultPinBaseline() {
-        val model = "atri48_stream_qdq.onnx"
+        val model = "micmask_stream_qdq.onnx"
         val anchors = RvcTuning.anchors(listOf(model), false, 8)
         val t = RvcDefaultPin.Threads(4, 4, true)
         val log = mutableListOf<String>()

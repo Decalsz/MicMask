@@ -81,6 +81,34 @@ Apache-2.0 全文见 notices/Apache-2.0.txt。
 > 发布页 https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models ，
 > 镜像 https://huggingface.co/csukuangfj/speaker-embedding-models
 
+### MeanVC2 声纹变声（实验，feat/meanvc2；模型按需下载，不随 APK 分发）
+
+实验性的「声纹音色」实时变声与「提取声纹」使用 MeanVC2 的 ONNX 导出。模型文件放在官方模型仓库（CNB `taocrypt/MicMask` 与魔搭镜像）`meanvc2/` 目录，
+附上游的 NOTICE 与许可全文，清单为 `meanvc2/hashes.json`；只在用户使用时从用户添加的模型仓库下载并校验 sha256，不包含在本仓库与 APK 中。
+上游：Hugging Face `kiarina/MeanVC2-ONNX`（revision `2db97430c6e315a819daa30e255e14615205a3d1`）。
+
+- **MeanVC2**（转换图 fbank / asr / gtm / dit / vocos）：MeanVC2: Robust Low-Latency Streaming Zero-Shot Voice Conversion，
+  Guobin Ma, Yuxuan Xia, Yuepeng Jiang, Dake Guo, Hanke Xie, Jingbin Hu, Yanbo Wang, Lei Xie, Pengcheng Zhu（ASLP@NPU 等）。
+  代码 https://github.com/ASLP-lab/MeanVC2 （commit 13acf84c1bf135ea5edad9c245b345289b06b33e，README 声明 Apache-2.0），
+  权重 https://huggingface.co/ASLP-lab/MeanVC2 （revision 39cdd19522fe896c227da691314d9a0e3b995486，Apache-2.0）。Apache-2.0 全文见 notices/Apache-2.0.txt。
+- **MeanVC2-ONNX / meanvc2_onnx**（kiarina，Apache-2.0）：ONNX 导出与 int8 量化；MicMask 的 `MeanVc2Stream.kt`（流式推理）与 `MeanVc2Speaker.kt`（声纹提取）
+  逐行移植自 https://github.com/kiarina/meanvc2_onnx 的 lib/src/stream.dart、lib/src/speaker.dart 与 tool/onnx_stream.py。
+- **Vocos** 声码器架构：Copyright (c) 2023 Charactr Inc.，MIT License，https://github.com/gemelo-ai/vocos ，全文见 notices/MIT-Vocos.txt。
+- WeNet（Fast-U2++ 流式 ASR 编码器架构，Apache-2.0，https://github.com/wenet-e2e/wenet ）；F5-TTS（MeanVC2 所基于的 DiT 主干，https://github.com/SWivid/F5-TTS ）；
+  fbank 的梅尔滤波器取值来自 torchaudio（BSD-2-Clause，https://github.com/pytorch/audio ）。
+- **说话人编码器**（`meanvc2/speaker/speaker.int8.onnx`，只在「提取声纹」时下载）：**Creative Commons Attribution-ShareAlike 3.0 Unported（CC BY-SA 3.0），不是 Apache-2.0。**
+  Microsoft 在 microsoft/UniSpeech 发布的 WavLM-Large + ECAPA-TDNN 说话人验证模型（wavlm_large_finetune.pth，
+  https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification ，仓库许可 CC BY-SA 3.0），即 MeanVC2 代码用于参考音色的检查点。
+  - **WavLM-Large**：Copyright (c) Microsoft Corporation，MIT License（notices/MIT-WavLM.txt），https://github.com/microsoft/unilm/tree/master/wavlm
+    （权重来自 https://huggingface.co/s3prl/converted_ckpts ，revision 8cad0b370e7e35f8d56951d95d2be036ea85510c）
+  - WavLM 模型代码来自 s3prl（Apache-2.0，https://github.com/s3prl/s3prl ，commit ec8064b5889f81ca460fbe2c094ce576a6f120b7）
+  - ECAPA-TDNN 模型代码来自 MeanVC2 仓库（preprocess/models/ecapa_tdnn.py）
+  - 改动（由 kiarina 完成）：导出为单条波形输入的 ONNX（隐藏层与层加权与上游相同），speaker.int8.onnx 对 MatMul/Gemm 权重做 int8 量化。修改后的文件以 CC BY-SA 3.0 发布。
+  - 许可全文见 notices/CC-BY-SA-3.0-UniSpeech.txt（https://creativecommons.org/licenses/by-sa/3.0/ ）。App 内首次提取声纹时弹窗显示该署名与许可，用户须勾选「已取得声音本人同意」后才可下载使用。
+  - 提取出的声纹（256 个数）保存在本机，可随音色导出包分享；导入方无需下载编码器。
+
+原作者不为本应用背书。只可提取本人或已取得声音本人同意的声音。
+
 ### WebRTC AEC3 / webrtc-aec3-kmp（软件回声消除，MIT + BSD-3-Clause）
 
 可选功能「软件回声消除（实验）」（`SoftAec.kt`，默认关闭）通过 Maven 依赖 `cn.enaium.webrtc.aec3:webrtc-aec3-kmp-android:1.0.3`

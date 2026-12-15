@@ -31,19 +31,27 @@ object ModelStore {
     /** FCPE 音高模型（可选，按需下载，见 FcpeStore）；不放进 [optional]，文件变声的模型列表里不显示 */
     const val FCPE = "fcpe_q8.onnx"
     const val INDEX = "index_mobile.bin"
-    /** 实时变声用的流式合成器（48k，可选） */
-    const val LIVE_NETG = "atri48_stream_qdq.onnx"
+    /** 实时变声用的流式合成器（48k，可选）。标准名（见 [SynthNames]），手机上的文件名用 [voiceFile] 换算 */
+    const val LIVE_NETG = "micmask_stream_qdq.onnx"
     /** 兼容模式：直接导入的 w-okada voice-changer 导出 ONNX（整段动态长度、fp32），存成 <音色>_stream_compat.onnx */
-    const val COMPAT_CANON = "atri48_stream_compat.onnx"
-    /** 流式合成器候选：App 启动实时时逐个测速，用最快的 */
-    val LIVE_NETG_ALL = listOf("atri48_stream_qdq.onnx", "atri48_stream_b50_qdq.onnx", "atri48_stream_fp32.onnx", "atri48_stream_d8.onnx", COMPAT_CANON)
+    const val COMPAT_CANON = "micmask_stream_compat.onnx"
+    /** 流式合成器候选（标准名）：App 启动实时时逐个测速，用最快的 */
+    val LIVE_NETG_ALL = listOf("micmask_stream_qdq.onnx", "micmask_stream_b50_qdq.onnx", "micmask_stream_fp32.onnx", "micmask_stream_d8.onnx", COMPAT_CANON)
+    /** 默认音色在手机上的合成器文件名（atri48_stream_*.onnx，文件名不变） */
+    val DEFAULT_VOICE_NETG get() = LIVE_NETG_ALL.map { voiceFile(DEFAULT_VOICE, it) }
 
     val required = listOf(NET_G, HUBERT, RMVPE)
-    val optional = listOf(INDEX) + LIVE_NETG_ALL
+    /** 磁盘上的文件名（模型状态、导入识别、清单校验用）：默认音色的合成器按它的实际文件名 */
+    val optional get() = listOf(INDEX) + DEFAULT_VOICE_NETG
 
     /** 实时变声要交给 shell 的模型：特征 + 本机有的合成器（有量化版时不传 d8，ARM 上它最慢） */
     fun liveNames(ctx: Context): List<String> {
         val v = currentVoice(ctx) ?: return listOf(HUBERT, RMVPE)
+        // MeanVC2 声纹音色（feat/meanvc2）：送 MeanVC2 套装 + 声纹文件（shell 侧统一叫 mv2_voice.emb），不送 RVC 合成器
+        if (isMv2(ctx, v)) {
+            // 套装没下载时 locate 找不到 → 不送；shell 加载时报「缺 MeanVC2 模型」显示在状态行
+            return listOf(HUBERT, RMVPE) + MeanVc2Stream.SHELL.values + mv2Emb(v) + voiceprintNames(ctx) + focusNames(ctx) + fcpeNames(ctx)
+        }
         val netg = LIVE_NETG_ALL.map { voiceFile(v, it) }.filter { locate(ctx, it) != null }
             .let { l -> if (l.size > 1) l.filterNot { it.endsWith("_d8.onnx") } else l }
         return listOf(HUBERT, RMVPE) + netg + listOfNotNull(voiceFile(v, LIVE_INDEX).takeIf { locate(ctx, it) != null }) + voiceprintNames(ctx) + focusNames(ctx) + fcpeNames(ctx)
@@ -56,17 +64,24 @@ object ModelStore {
     private fun focusNames(ctx: Context): List<String> = if (AlkoveStore.modelsReady(ctx)) AlkoveStore.FILES else emptyList()
 
     // ---------------------------------------------------------------- 多音色
-    /** 实时音色文件：<音色>_stream[_b50]_<qdq|fp32|d8>.onnx；DEFAULT_VOICE 是内部标准名（历史沿用，仅作文件名约定） */
+    /** 实时音色文件：<音色>_stream[_b50]_<qdq|fp32|d8>.onnx；DEFAULT_VOICE 是默认音色 ID（手机上默认音色的文件前缀），与标准名前缀 [SynthNames.CANON] 无关 */
     val VOICE_RE = Regex("^(.+?)_stream(_b50)?_(qdq|fp32|d8|compat)\\.onnx$")
     /** 音色的检索索引（由 RVC .index 转成 ATRIIDX1）：<音色>_stream_index.bin */
     val INDEX_RE = Regex("^(.+?)_stream_index\\.bin$")
-    const val LIVE_INDEX = "atri48_stream_index.bin"
+    /** MeanVC2 声纹音色：<音色>_mv2.emb（256 个浮点数，文本，提取声纹时生成） */
+    val MV2_RE = Regex("^(.+?)_mv2\\.emb$")
+    fun mv2Emb(v: String) = "${v}_mv2.emb"
+    fun isMv2(ctx: Context, v: String) = locate(ctx, mv2Emb(v)) != null
+    /** 检索索引标准名 */
+    const val LIVE_INDEX = "micmask_stream_index.bin"
+    /** 默认音色 ID（也是手机上默认音色文件的前缀 atri48_stream_*；alias_ / bench_ 键、仓库清单都用它），不是标准名前缀 */
     const val DEFAULT_VOICE = "atri48"
-    /** 把标准名（atri48_stream_xxx）换成某个音色的文件名 */
-    fun voiceFile(voice: String, canonical: String) = voice + canonical.removePrefix(DEFAULT_VOICE)
-    /** 发给 shell 时统一用标准名，shell 侧不用管音色 */
+    /** 把标准名（micmask_stream_xxx）换成某个音色的文件名 */
+    fun voiceFile(voice: String, canonical: String) = SynthNames.voiceFile(voice, canonical)
+    /** 发给 shell 时统一用标准名（micmask_stream_xxx），shell 侧不用管音色 */
     fun canonicalName(file: String): String =
-        (VOICE_RE.matchEntire(file) ?: INDEX_RE.matchEntire(file))?.let { DEFAULT_VOICE + file.removePrefix(it.groupValues[1]) } ?: file
+        if (MV2_RE.matches(file)) MeanVc2Stream.SHELL_EMB
+        else (VOICE_RE.matchEntire(file) ?: INDEX_RE.matchEntire(file))?.let { SynthNames.canonOf(file, it.groupValues[1]) } ?: file
     fun voiceLabel(v: String) = if (v == DEFAULT_VOICE) tr("默认音色") else v
     /** 该音色只有兼容模式模型（w-okada 导出，没转流式版） */
     fun isCompatOnly(ctx: Context, v: String): Boolean {
@@ -103,7 +118,7 @@ object ModelStore {
     }
     /** 某音色的全部文件（两个目录） */
     fun voiceFiles(ctx: Context, v: String): List<File> = candidateDirs(ctx).flatMap { d ->
-        d.listFiles()?.filter { it.isFile && (VOICE_RE.matchEntire(it.name) ?: INDEX_RE.matchEntire(it.name))?.groupValues?.get(1) == v } ?: emptyList()
+        d.listFiles()?.filter { it.isFile && (VOICE_RE.matchEntire(it.name) ?: INDEX_RE.matchEntire(it.name) ?: MV2_RE.matchEntire(it.name))?.groupValues?.get(1) == v } ?: emptyList()
     }.let { fs -> staleExternal(ctx).let { st -> if (st.isEmpty()) fs else fs.filterNot { it.parentFile == externalDir(ctx) && it.name in st } } }
     fun hasIndex(ctx: Context, v: String) = locate(ctx, voiceFile(v, LIVE_INDEX)) != null
     fun voiceSize(ctx: Context, v: String): Long = voiceFiles(ctx, v).sumOf { it.length() }
@@ -127,7 +142,7 @@ object ModelStore {
         return b
     }
     fun voices(ctx: Context): List<String> = candidateDirs(ctx)
-        .flatMap { d -> d.listFiles()?.filter { it.isFile && it.length() > 1024 }?.mapNotNull { VOICE_RE.matchEntire(it.name)?.groupValues?.get(1) } ?: emptyList() }
+        .flatMap { d -> d.listFiles()?.filter { it.isFile && it.length() > 1024 }?.mapNotNull { (VOICE_RE.matchEntire(it.name) ?: MV2_RE.matchEntire(it.name))?.groupValues?.get(1) } ?: emptyList() }
         .distinct().sortedBy { if (it == DEFAULT_VOICE) "" else it }
     fun currentVoice(ctx: Context): String? {
         val all = voices(ctx)
@@ -155,6 +170,10 @@ object ModelStore {
 
     /** 按文件名在候选目录里定位，找不到返回 null */
     fun locate(ctx: Context, name: String): File? {
+        // MeanVC2 套装存在 MeanVc2Store 自己的目录，交给 shell 时用 mv2_<文件名>
+        MeanVc2Stream.SHELL.entries.firstOrNull { it.value == name }?.let { (g, _) ->
+            return File(MeanVc2Store.dir(ctx), MeanVc2Stream.FILES.getValue(g)).takeIf { it.isFile && it.length() > 1024 }
+        }
         val dirs = candidateDirs(ctx)
         val marker = File(internalDir(ctx), ".pth-ready/voice")
         if (marker.isFile && PthInstall.suffixes.any(name::endsWith)) {

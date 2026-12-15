@@ -92,7 +92,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
         // ---- 模型 ----
         SmallTitle(tr("句级模型"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
-            st.modelItems.filterNot { it.name in ModelStore.LIVE_NETG_ALL }.forEach { m ->
+            st.modelItems.filterNot { it.name in ModelStore.DEFAULT_VOICE_NETG }.forEach { m ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(m.name + if (m.required) "" else tr("（可选）"), fontSize = 14.sp)

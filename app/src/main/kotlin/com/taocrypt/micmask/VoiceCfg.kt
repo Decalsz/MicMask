@@ -123,6 +123,25 @@ object VoiceCfg {
         return if (b != null) Switch(s, b, true) else { s[to] = cur; Switch(s, cur, false) }
     }
 
+    /** 变调按引擎分开（feat/meanvc2 P3）：RVC 音色最后一次的音高偏移 */
+    const val KEY_SEMIS_RVC = "ai_semis_rvc"
+    /** 声纹音色（MeanVC2）最后一次的音高偏移：MeanVC2 已映射到目标音域，默认 0 */
+    const val KEY_SEMIS_MV2 = "ai_semis_mv2"
+    fun semisKey(mv2: Boolean) = if (mv2) KEY_SEMIS_MV2 else KEY_SEMIS_RVC
+
+    /** 跨引擎切换时要做的变调读写：把当前值 [save] 存到 [saveKey]，全局改成 [restore] */
+    data class SemisSwitch(val saveKey: String, val save: Float, val restore: Float)
+
+    /**
+     * 切换音色时的变调规则：同引擎 → null（不动）；目标音色有自己的独立配置并已加载 → null（以配置为准）；
+     * 否则存当前值到来源引擎的键，恢复目标引擎上次的值（没记录：声纹 0，RVC 0）。[stored] 读 prefs（没有返回 null）。
+     */
+    fun semisSwitch(fromMv2: Boolean, toMv2: Boolean, targetCfgLoaded: Boolean, cur: Float, stored: (String) -> Float?): SemisSwitch? {
+        if (fromMv2 == toMv2 || targetCfgLoaded) return null
+        val r = stored(semisKey(toMv2))?.takeIf { !it.isNaN() && !it.isInfinite() }?.coerceIn(-24f, 24f) ?: 0f
+        return SemisSwitch(semisKey(fromMv2), cur, r)
+    }
+
     /** 恢复默认后的当前音色参数：共振峰+算法、检索、保护、响度、相位锁定、音高算法回出厂值；音高与增益不动 */
     fun reset(cur: VoiceTune): VoiceTune = FACTORY.copy(semis = cur.semis, gain = cur.gain)
 

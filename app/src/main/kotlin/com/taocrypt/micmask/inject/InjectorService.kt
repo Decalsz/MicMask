@@ -81,6 +81,8 @@ class InjectorService : Binder {
     companion object {
         const val TAG = "MicMaskInjector"
         const val TX_PING = 1
+        /** 构建标识：versionCode + CI 提交 / 运行号（TX_GUARD op 5 回报，App 比对；旧版注入进程不认识 op 5 → 回报为空 → 视为不一致） */
+        val BUILD_ID: String = "${com.taocrypt.micmask.BuildConfig.VERSION_CODE}/${com.taocrypt.micmask.BuildConfig.BUILD_STAMP}"
         const val TX_LOAD = 2
         const val TX_ARM = 3
         const val TX_PLAY_NOW = 4
@@ -211,6 +213,11 @@ class InjectorService : Binder {
     @Volatile private var worker: Thread? = null
     @Volatile private var running = false
     @Volatile private var targetUids = IntArray(0)
+    /** 「指定 App」目标的 appId → 包名（含分身：同一包在各用户下 appId 相同）；录音中发现新分身 uid、分身 uid 反查包名用 */
+    @Volatile private var targetAppPkgs: Map<Int, String> = emptyMap()
+    /** 本次变声录音中才发现、补进规则的分身 uid 个数（上限 CloneUids.MAX_RUNTIME_ADDS） */
+    @Volatile private var cloneAdds = 0
+    @Volatile private var cloneChkNs = 0L
     @Volatile private var baseRecCount = 0
     @Volatile private var trigger = ""
     @Volatile private var autoStart = true
@@ -293,6 +300,7 @@ class InjectorService : Binder {
                             }
                         }
                         4 -> reply?.writeString(clearSwitchRecords())
+                        5 -> reply?.writeString(BUILD_ID)   // 2.1.4-alpha.9：App 比对构建标识，不一致（升级后旧进程还在）就让本进程退出重启
                         2 -> {
                             val why = data.readString().orEmpty().ifEmpty { "App 请求" }
                             if (inApp) disarm("guard-exit: $why")
@@ -436,6 +444,8 @@ class InjectorService : Binder {
                     // 换音色时合成器整套换掉：上一个音色多出来的档位不能留着参与测速
                     val oldSynth = models.filterKeys { it.contains("_stream") }.mapValues { it.value.absolutePath }
                     models.keys.filter { it.contains("_stream") }.forEach { models.remove(it) }
+                    // MeanVC2 声纹音色（feat/meanvc2）：声纹文件只在这次送来时有效，换回 RVC 音色就不在了 → 引擎走 RVC
+                    val hadMv2 = models.remove(com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB) != null
                     repeat(n) {
                         val name = data.readString() ?: ""
                         val pfd = data.readFileDescriptor()
@@ -448,6 +458,9 @@ class InjectorService : Binder {
                                 // .ort 缓存和测速结果都能跨音色复用（之前所有音色共用一个文件名，切一次就全部失效重建）
                                 val dir = if (name.contains("_stream")) java.io.File(MODEL_DIR, "s_" + java.lang.Long.toHexString(sampleCrc(ch, size)) + "_" + size) else java.io.File(MODEL_DIR)
                                 val dst = java.io.File(dir, name)
+                                // 2.1.4-alpha.9 标准名 atri48_stream_* → micmask_stream_*：同内容目录里有旧名文件就改名接着用（不重拷、修改时间不变，测速配置可迁移）
+                                if (com.taocrypt.micmask.SynthNames.adoptLegacy(dir, name, size))
+                                    slog('I', "合成器改名：${com.taocrypt.micmask.SynthNames.legacyName(name)} → $name（${dir.name}，沿用已有文件，不重新拷贝）")
                                 val same = dst.length() == size && (name.contains("_stream") ||
                                     sampleCrc(ch, size) == dst.takeIf { it.exists() }?.let { f -> java.io.RandomAccessFile(f, "r").use { sampleCrc(it.channel, size) } })
                                 if (!same) {
@@ -459,7 +472,7 @@ class InjectorService : Binder {
                                     if (!tmpF.renameTo(dst)) throw java.io.IOException("rename $name")
                                     slog('I', "拷贝模型 $name ${size shr 20}MB 用时 ${System.currentTimeMillis() - t0}ms")
                                     // 基础模型（HuBERT/RMVPE）内容变了才整个重建引擎
-                                    if (!name.contains("_stream") && synchronized(loadedNames) { name in loadedNames }) rebuildEngine = true
+                                    if (!name.contains("_stream") && name != com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB && synchronized(loadedNames) { name in loadedNames }) rebuildEngine = true
                                 }
                                 if (dir.name.startsWith("s_")) dir.setLastModified(System.currentTimeMillis())
                                 models[name] = dst
@@ -469,7 +482,10 @@ class InjectorService : Binder {
                     }
                     // 合成器换了（文件不同，哪怕名字一样，或 流式↔兼容）：标记，下次启动推理时先丢掉旧合成器会话
                     val newSynth = models.filterKeys { it.contains("_stream") }.mapValues { it.value.absolutePath }
-                    if (newSynth != oldSynth && engine != null) synthDirty = true
+                    val hasMv2 = models.containsKey(com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB)
+                    if ((newSynth != oldSynth || hadMv2 || hasMv2) && engine != null) synthDirty = true
+                    if (hadMv2 != hasMv2) slog('I', "音色引擎 → ${if (hasMv2) "MeanVC2 声纹" else "RVC"}")
+                    else if (hadMv2 && hasMv2) slog('I', "声纹→声纹：可热切换（只换目标声纹，不重载模型）")
                     if (newSynth != oldSynth) clearSessionTier("换了音色")
                     pruneSynthDirs()
                     slog('I', "收到模型 ${got.joinToString()}")
@@ -702,6 +718,8 @@ class InjectorService : Binder {
         if (!shm && !hasRoutingPermission()) return "当前 ROM 的 shell 没有 MODIFY_AUDIO_ROUTING 权限"
         val c = shellCtx ?: return "服务没有拿到 Context（Shizuku 版本过低？）"
         val audioManager = am ?: return "AudioManager 不可用"
+        // 指定 App：把目标包在分身用户（MIUI 双开 999、克隆档案等）下的 uid 一并加进规则
+        @Suppress("NAME_SHADOWING") val uids = expandCloneUids(uids)
 
         armGen++; cycling = false
         if (shm) {
@@ -871,6 +889,7 @@ class InjectorService : Binder {
                 val now = System.currentTimeMillis()
                 if (now - lastPoll >= 80) {
                     lastPoll = now
+                    runCatching { cloneCheck() }
                     val was = recording
                     recording = isTargetRecording()
                     if (recording) targetSeenRecording = true
@@ -1067,9 +1086,141 @@ class InjectorService : Binder {
         slog('I', "换源：用户清除换源记录（$MODEL_DIR）：$msg")
         return msg
     }
-    /** 目标 uid → 包名（先看录音会话，再问 PackageManager） */
+    /** 目标 uid → 包名（先看录音会话，再问 PackageManager，最后按 appId 认分身） */
     private fun pkgOfUid(u: Int): String = recordingTargets().firstOrNull { it.first == u }?.second?.takeIf { it.isNotEmpty() }
-        ?: runCatching { shellCtx?.packageManager?.getNameForUid(u)?.substringBefore(':') }.getOrNull().orEmpty()
+        ?: runCatching { shellCtx?.packageManager?.getNameForUid(u)?.substringBefore(':') }.getOrNull()?.takeIf { it.isNotEmpty() }
+        ?: targetAppPkgs[CloneUids.appId(u)].orEmpty()
+
+    // ---- 指定 App 覆盖应用分身（12-15）：AudioMixingRule 按 uid 精确匹配，分身用户下同一个包是另一个 uid
+    /** 自己的 uid（注入进程 / 录音身份 / MicMask App），分身判定时排除 */
+    private fun selfUids(): Set<Int> = setOf(Process.myUid(), ShellAudioRecord.REC_UID, callerUid).filter { it >= 0 }.toSet()
+
+    /**
+     * 本机所有用户 id（含 MIUI 双开 999、克隆档案、工作资料等）。依次试：UserManager.getUserHandles / getUsers（隐藏 API，
+     * shell / root 有 MANAGE_USERS）→ getUserProfiles（公开 API，同一档案组）→ 前两种都只拿到主用户时在 shell / root 下跑 `pm list users`。
+     * 返回值和取得方式（日志用）。
+     */
+    private fun listUserIds(c: Context): Pair<List<Int>, String> {
+        val out = LinkedHashSet<Int>(); val how = ArrayList<String>()
+        val um = runCatching { c.getSystemService(Context.USER_SERVICE) as? android.os.UserManager }.getOrNull()
+        if (um != null) {
+            runCatching {
+                @Suppress("UNCHECKED_CAST")
+                val l = android.os.UserManager::class.java.getMethod("getUserHandles", java.lang.Boolean.TYPE).invoke(um, true) as List<android.os.UserHandle>
+                l.forEach { out += it.hashCode() }   // UserHandle.hashCode() == getIdentifier()
+                if (l.isNotEmpty()) how += "getUserHandles"
+            }
+            if (out.size <= 1) runCatching {
+                val l = android.os.UserManager::class.java.getMethod("getUsers").invoke(um) as List<*>
+                l.forEach { ui -> ui?.javaClass?.getField("id")?.getInt(ui)?.let { out += it } }
+                if (l.isNotEmpty()) how += "getUsers"
+            }
+            runCatching {
+                val l = um.userProfiles
+                val n = out.size
+                l.forEach { out += it.hashCode() }
+                if (out.size > n || how.isEmpty()) how += "getUserProfiles"
+            }
+        }
+        val me = Process.myUid()
+        if (out.size <= 1 && (me == 0 || me == 2000)) runCatching {
+            val p = ProcessBuilder("pm", "list", "users").redirectErrorStream(true).start()
+            val txt = p.inputStream.bufferedReader().readText()
+            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            val l = CloneUids.parsePmUsers(txt)
+            if (l.isNotEmpty()) { out += l; how += "pm list users" }
+        }
+        if (out.isEmpty()) out += CloneUids.userId(callerUid.coerceAtLeast(0))
+        return out.toList() to how.joinToString("+").ifEmpty { "无" }
+    }
+
+    /** 包 [pkg] 在用户 [userId] 下的 uid；没装 / 查不到返回 null。[why] 记查不到的原因（日志用） */
+    private fun uidInUser(c: Context, pkg: String, userId: Int, appId: Int, why: MutableList<String>): Int? {
+        val pm = c.packageManager
+        val PM = android.content.pm.PackageManager::class.java
+        val r = runCatching {
+            runCatching { PM.getMethod("getPackageUidAsUser", String::class.java, Integer.TYPE, Integer.TYPE).invoke(pm, pkg, 0, userId) as Int }
+                .getOrElse { e -> if (e is NoSuchMethodException) PM.getMethod("getPackageUidAsUser", String::class.java, Integer.TYPE).invoke(pm, pkg, userId) as Int else throw e }
+        }
+        r.getOrNull()?.let { return it }
+        val e = r.exceptionOrNull().let { if (it is java.lang.reflect.InvocationTargetException) it.targetException ?: it else it }
+        if (e is android.content.pm.PackageManager.NameNotFoundException) return null   // 该用户下没装
+        // 没有跨用户权限（系统权限模式的 priv-app 没有 INTERACT_ACROSS_USERS）：同档案组的用户用 LauncherApps 确认已安装
+        val ok = runCatching {
+            val la = c.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+            la.isPackageEnabled(pkg, android.os.UserHandle.getUserHandleForUid(CloneUids.uidOf(userId, appId)))
+        }
+        if (ok.getOrNull() == true) return CloneUids.uidOf(userId, appId)
+        why += "用户 $userId：${e?.javaClass?.simpleName ?: "?"}${if (ok.isFailure) "/LauncherApps ${ok.exceptionOrNull()?.javaClass?.simpleName}" else ""}"
+        return null
+    }
+
+    /**
+     * 「指定 App」：把每个目标包在所有用户下的 uid 都加进来（只加该用户下确实装了的），日志逐包写「注入目标：包名 → uid a,b」。
+     * 自动识别范围（uids 为空）原样返回。MicMask 自己 / 本机试听占位 uid 不扩展。
+     */
+    private fun expandCloneUids(uids: IntArray): IntArray {
+        cloneAdds = 0; cloneChkNs = 0L
+        if (uids.isEmpty()) { targetAppPkgs = emptyMap(); return uids }
+        val c = shellCtx ?: ctx ?: run { targetAppPkgs = emptyMap(); return uids }
+        val t0 = System.nanoTime()
+        val self = selfUids().map { CloneUids.appId(it) }.toSet()
+        val (users, how) = runCatching { listUserIds(c) }.getOrElse { listOf(0) to "失败：${describe(it)}" }
+        val pkgs = HashMap<Int, String>()
+        val all = ArrayList<Int>(); uids.forEach { all += it }
+        val lines = ArrayList<String>(); val why = ArrayList<String>()
+        for (u in uids) {
+            val aid = CloneUids.appId(u)
+            if (!CloneUids.isAppUid(u) || aid in self || u == Process.LAST_APPLICATION_UID) { lines += "uid $u（不扩展）"; continue }
+            val names = runCatching { c.packageManager.getPackagesForUid(u)?.toList() }.getOrNull().orEmpty()
+            val pkg = names.firstOrNull()
+            if (pkg == null) { lines += "uid $u（查不到包名，不扩展）"; continue }
+            pkgs[aid] = pkg
+            val mine = LinkedHashSet<Int>(); mine += u
+            for (usr in users) {
+                if (usr == CloneUids.userId(u)) continue
+                val x = runCatching { uidInUser(c, pkg, usr, aid, why) }.getOrNull() ?: continue
+                if (CloneUids.appId(x) == aid) mine += x   // appId 不同 = 别的东西，不加
+            }
+            all += mine
+            lines += CloneUids.line(if (names.size > 1) "$pkg(共享 uid：${names.joinToString("/")})" else pkg, mine)
+        }
+        targetAppPkgs = pkgs
+        val res = CloneUids.merge(uids, all)
+        slog('I', "注入目标：" + lines.joinToString("；") + "（用户 ${users.joinToString(",")}，取自 $how，${(System.nanoTime() - t0) / 1_000_000}ms）" +
+            (if (why.isNotEmpty()) "；查不到：${why.take(4).joinToString("、")}" else ""))
+        return res
+    }
+
+    /**
+     * 录音中发现分身 uid（变声开始后才建的分身用户、开始时没枚举到的用户）：appId 与目标相同、uid 不在规则里 →
+     * 补进 targetUids，AudioPolicy 注入时快速重新接管一次（先建新策略再撤旧的）。每 600 ms 最多查一次，每次变声最多补 8 个。
+     */
+    private fun cloneCheck() {
+        if (scopeAll || !running || cycling) return
+        val ids = targetAppPkgs
+        if (ids.isEmpty() || cloneAdds >= CloneUids.MAX_RUNTIME_ADDS) return
+        val now = System.nanoTime()
+        if (now - cloneChkNs < 600_000_000L) return
+        cloneChkNs = now
+        val list = runCatching { am?.activeRecordingConfigurations }.getOrNull() ?: return
+        val gu = runCatching { android.media.AudioRecordingConfiguration::class.java.getMethod("getClientUid") }.getOrNull() ?: return
+        val self = selfUids()
+        val cur = targetUids
+        val found = list.mapNotNull { runCatching { gu.invoke(it) as Int }.getOrNull() }
+            .filter { CloneUids.isNewClone(it, cur, ids.keys, self) }.distinct()
+        if (found.isEmpty()) return
+        val add = found.take(CloneUids.MAX_RUNTIME_ADDS - cloneAdds)
+        cloneAdds += add.size
+        targetUids = CloneUids.merge(cur, add)
+        val desc = add.joinToString("、") { "${ids[CloneUids.appId(it)]}(uid $it，用户 ${CloneUids.userId(it)})" }
+        if (shmActive || policy == null) {
+            slog('I', "注入目标：录音中发现分身 $desc，已加入目标（${if (shmActive) "进程内供音，无需重注册" else "策略未注册"}）；目标 uid ${targetUids.joinToString(",")}")
+            return
+        }
+        slog('I', "注入目标：录音中发现分身 $desc，补进注入规则；目标 uid ${targetUids.joinToString(",")}")
+        quickRetake("分身 uid 补进注入规则 ${recDetail()}")
+    }
     /** 音频模式名（日志用） */
     private fun modeName(m: Int): String = when (m) { 0 -> "0 普通"; 1 -> "1 响铃"; 2 -> "2 电话"; 3 -> "3 网络通话"; 4 -> "4 通话录音"; 5 -> "5 通话转录"; -9 -> "?"; else -> "$m" }
     /** 本机这路录音现在是否被系统静音 */
@@ -1598,7 +1749,11 @@ class InjectorService : Binder {
         InjectorGuard.record("推理加载卡住 ${held / 1000}s（$lockTag），已标记 stuck")
     }
 
-    /** 只留最近用过的 8 个音色的合成器目录（连同里面的 .ortcache），并清掉旧版平铺在根目录的合成器 */
+    /**
+     * 只留最近用过的 8 个音色的合成器目录（连同里面的 .ortcache），并清掉旧版平铺在根目录的合成器；
+     * 再扫一遍所有 s_* 目录与缓存，清掉旧标准名 atri48_stream_* 的文件（2.1.4-alpha.9 改名，见 [com.taocrypt.micmask.SynthNames.pruneLegacy]：
+     * 缓存删除，其他音色的旧名模型改新名沿用；正在用的文件不动；幂等，清完以后每次都是 0、不写日志）。每次送模型后调用。
+     */
     private fun pruneSynthDirs() = runCatching {
         val root = java.io.File(MODEL_DIR)
         val inUse = models.values.map { it.parentFile?.absolutePath }.toSet()
@@ -1606,7 +1761,9 @@ class InjectorService : Binder {
         root.listFiles()?.filter { it.isDirectory && it.name.startsWith("s_") && it.absolutePath !in inUse }
             ?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.deleteRecursively(); slog('I', "清理旧音色缓存 ${it.name}") }
         java.io.File(root, ".ortcache").listFiles()?.filter { it.name.contains("_stream") }?.forEach { it.delete() }
-    }
+        val r = com.taocrypt.micmask.SynthNames.pruneLegacy(root, models.values.mapTo(HashSet()) { it.absolutePath })
+        if (r.files > 0 || r.renamed > 0) slog('I', "清理旧名合成器：删除 ${r.files} 个 atri48_stream_* 文件 / 缓存，释放 ${"%.1f".format(java.util.Locale.ROOT, r.bytes / 1048576.0)} MB；其他音色的旧名模型改名沿用 ${r.renamed} 个")
+    }.onFailure { slog('W', "清理合成器目录失败：${describe(it)}") }
     private val models = java.util.concurrent.ConcurrentHashMap<String, java.io.File>()
     @Volatile private var engine: com.taocrypt.micmask.LiveRvc? = null
     @Volatile private var engineState = ""
@@ -1915,7 +2072,8 @@ class InjectorService : Binder {
     @Synchronized private fun ensureEngine(): LiveRvc =
         engine ?: newEngine { n -> models[n]?.also { synchronized(loadedNames) { loadedNames += n } } }.also {
             it.pickCache = File(MODEL_DIR, "pick.txt")
-            it.onConfig = { blockMs -> tierPrimeMs = blockMs + 80; livePrimeMs = tierPrimeMs; slog('I', "预缓冲跟随档位 → ${livePrimeMs}ms") }
+            it.onConfig = { blockMs -> tierPrimeMs = blockMs + 80; livePrimeMs = tierPrimeMs
+                slog('I', if (it.mv2Active) "MeanVC2 开播预缓冲 → ${livePrimeMs}ms（会话开始与断流后攒够这么多才出声；下限不随无断流下调）" else "预缓冲跟随档位 → ${livePrimeMs}ms") }
             engine = it
         }
 
@@ -1946,7 +2104,8 @@ class InjectorService : Binder {
                 if (!running) return@withEngineLock
                 val why = if (e == null || !e.isRunning || engineState != "运行") "推理没在运行"
                     else if (rebuildEngine) "音色或测速配置需要重新加载"
-                    else hotSwapProfileBlocker() ?: try {
+                    // P3：声纹 → 声纹 只换目标声纹，与 RVC 测速配置无关，不查 hotSwapProfileBlocker
+                    else (if (e.mv2Active && e.mv2Voice) null else hotSwapProfileBlocker()) ?: try {
                         runCatching { android.os.Process.setThreadPriority(-16) }
                         if (profileKey != null) slog('I', "热切换音色：沿用当前测速配置（新音色没有自己的配置或与当前相同）")
                         e.hotSwap({ msg -> engineState = msg; engineProgress() },
@@ -1977,12 +2136,36 @@ class InjectorService : Binder {
     private fun calibrationKey(semitones: Float = liveSemis): String? {
         // 27 版调度：不读、不用 PR #3 的测速配置（alpha.27 没有这一套）
         if (!schedPr3) return null
-        return runCatching { RvcTuner.cacheKey(models, CpuPin.topology(), calibrationSettings() + "|pitch=$semitones", calLogic()) }
+        val settings = calibrationSettings() + "|pitch=$semitones"
+        return runCatching { RvcTuner.cacheKey(models, CpuPin.topology(), settings, calLogic()) }
             .onFailure { slog('W', "测速缓存不可用：${describe(it)}") }.getOrNull()
+            ?.also { migrateLegacyProfile(it, settings) }
     }
 
     private fun measuredProfile(key: String?): Pair<String, RvcProfile>? =
         key?.takeUnless { it == rejectedKey }?.let { k -> RvcTuner.readCache(File(MODEL_DIR), k)?.let { k to it } }
+
+    /** 已尝试过迁移的测速配置键（每个键只算一次旧键） */
+    private val legacyTried = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * 2.1.4-alpha.9 合成器标准名改为 micmask_stream_*：测速配置键里含模型名和路径，改名后键变了。
+     * 新键没有配置时，按旧名（atri48_stream_*，同目录、同大小、同修改时间——收到新名时是改名沿用的）算出旧键，
+     * 有配置就把其中的合成器名换成新名、写到新键下并删掉旧键，用户不用重新测速。
+     */
+    private fun migrateLegacyProfile(key: String, settings: String) {
+        if (!legacyTried.add(key)) return
+        runCatching {
+            val dir = File(MODEL_DIR)
+            if (RvcTuner.readCache(dir, key) != null || models.keys.none { com.taocrypt.micmask.SynthNames.isCanon(it) }) return
+            val old = RvcTuner.cacheKey(models, CpuPin.topology(), settings, calLogic(), com.taocrypt.micmask.SynthNames::legacyName)
+            val p = RvcTuner.readCache(dir, old) ?: return
+            val np = p.copy(model = com.taocrypt.micmask.SynthNames.fromLegacy(p.model))
+            RvcTuner.writeCache(dir, key, np)
+            RvcTuner.forget(dir, old)
+            slog('I', "测速配置沿用：合成器改名 ${p.model} → ${np.model}，迁移到新配置键")
+        }.onFailure { slog('W', "迁移旧测速配置失败：${describe(it)}") }
+    }
 
     private fun safeEngine(key: String): LiveRvc {
         safeKey = key
@@ -2884,6 +3067,8 @@ class InjectorService : Binder {
                 var btIdleSince = 0L
                 while (running) {
                     runCatching { Thread.sleep(200) }
+                    // 指定 App：录音中出现目标的分身 uid（规则里还没有）→ 补进规则，放在数录音前，这一轮就按目标算
+                    runCatching { cloneCheck() }.onFailure { slog('W', "分身检查出错：${describe(it)}") }
                     // 目标开麦检测（只 AI 外部模式用）：放在看门狗线程（每 200 ms 一次），不在读麦/写出的主循环里做 binder 调用。
                     // 第一次只记基线：开始变声时目标已在录不算开麦
                     val rc = recCount()
@@ -3966,7 +4151,9 @@ class InjectorService : Binder {
                     liveLevelDb = (10 * Math.log10(e2 / hop + 1e-12)).toFloat()
                     liveFrames++
                     prime = SR * livePrimeMs / 1000
-                    val bufferedAi = liveRvcHere && !linkRx && (schedPr3 || profileKey != null)
+                    // MeanVC2 声纹音色（feat/meanvc2）：输出是 0/1/2 块突发，不走 RVC 的 RvcPlayout（按块长与测速配置定目标），用简单预缓冲 + 下面的自适应
+                    val mv2Here = liveRvcHere && engine?.mv2Active == true
+                    val bufferedAi = liveRvcHere && !linkRx && !mv2Here && (schedPr3 || profileKey != null)
                     val under: Boolean
                     val k: Int
                     if (bufferedAi) {
@@ -3989,7 +4176,8 @@ class InjectorService : Binder {
                         if (!before && k > 0) fadeInNext = true
                         if (under && rvcPlayout.usedMeasuredStartup) engine?.rejectMeasuredStart()
                     } else {
-                        if (!primed && outRing.size() >= prime) { primed = true; fadeInNext = true; if (linkRx) { rxRate.reset(keepDrift = true); rxEverPrimed = true } }
+                        if (!primed && outRing.size() >= prime) { primed = true; fadeInNext = true; if (linkRx) { rxRate.reset(keepDrift = true); rxEverPrimed = true }
+                            if (mv2Here) slog('I', "MeanVC2 开播：输出缓冲 ${outRing.size() * 1000 / SR}ms（开播量 ${prime * 1000 / SR}ms，断流 $underruns 次）") }
                         k = if (primed) (if (linkRx) rxRate.read(ext, hop) else outRing.read(ext, 0, hop)) else 0
                         under = primed && k < hop
                         if (under) primed = false
@@ -4010,10 +4198,11 @@ class InjectorService : Binder {
                         if (!nearRb) engine?.takeIf { engineState == "运行" }?.noteTrouble("断流") }
                     // after-211：预缓冲自适应（天玑 0.5 s 档 outBuf 长期 500–1050 ms、整段断流 3 次，预缓冲 580 ms 偏保守）
                     if (!bufferedAi && !linkRx && liveRvcHere && tierPrimeMs > 0 && (primed || under)) {
-                        val floor = maxOf(220, (tierPrimeMs - 80) * 6 / 10)
+                        // MeanVC2：下限就是开播量（300 ms，P1 断流修复），断流时最多再加 120 ms；平稳段延迟由静音段「输出缓冲收回」压谷底，不靠收预缓冲
+                        val floor = if (mv2Here) tierPrimeMs else maxOf(220, (tierPrimeMs - 80) * 6 / 10)
                         if (primeAdaptNs == 0L) primeAdaptNs = nowRd
                         if (under && System.nanoTime() - lastRecRebuildNs >= 1_500_000_000L) {
-                            val nv = minOf(tierPrimeMs, livePrimeMs + 120)
+                            val nv = minOf(if (mv2Here) tierPrimeMs + 120 else tierPrimeMs, livePrimeMs + 120)
                             if (nv != livePrimeMs) { slog('I', "预缓冲自适应：断流，${livePrimeMs}ms → ${nv}ms"); livePrimeMs = nv }
                             primeAdaptNs = nowRd
                         } else if (nowRd - primeAdaptNs >= 20_000_000_000L) {
@@ -4389,7 +4578,8 @@ class InjectorService : Binder {
             val u = gu.invoke(r) as Int
             if (u < 10000 || u == callerUid || u == Process.myUid() || u == ShellAudioRecord.REC_UID || telephonyRec(r)) return@mapNotNull null
             if (!scopeAll && u !in targetUids) return@mapNotNull null
-            val pkg = (runCatching { c.getMethod("getClientPackageName").invoke(r) as String? }.getOrNull()) ?: runCatching { pm?.getNameForUid(u) }.getOrNull() ?: ""
+            val pkg = (runCatching { c.getMethod("getClientPackageName").invoke(r) as String? }.getOrNull()) ?: runCatching { pm?.getNameForUid(u) }.getOrNull()
+                ?: targetAppPkgs[CloneUids.appId(u)] ?: ""
             u to pkg.substringBefore(':')
         }
     }.getOrDefault(emptyList())
