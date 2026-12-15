@@ -170,6 +170,8 @@ data class UiState(
     val benchTuning: Boolean = false,
     /** 缺基础模型（HuBERT/RMVPE）提示弹窗：只导入了自己的音色、没从仓库下过任何音色时出现（alpha.7） */
     val baseMissDialog: Boolean = false,
+    /** alpha.11：当前是 MeanVC2 声纹音色但实时套装缺文件 → 开始前弹窗（缺的文件名，空 = 不弹） */
+    val mv2MissDialog: List<String> = emptyList(),
     /** 外放回音提示弹窗（每次变声最多一次，可「不再提示」） */
     val echoAsk: Boolean = false,
     /** 外放时打开耳返的确认弹窗 */
@@ -1343,6 +1345,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(liveOn = false, liveMsg = tr("缺基础模型：请先添加官方模型仓库并下载任意一个音色"), baseMissDialog = true)
                 return
             }
+            // alpha.11：声纹音色要 MeanVC2 实时套装 5 个文件齐全，否则 shell 加载时才报「缺 MeanVC2 模型 …」，先在这里拦下并弹窗
+            if (liveVoiceMv2()) {
+                val miss = mv2MissingFiles()
+                if (miss.isNotEmpty()) {
+                    L.w("开始 AI 变声：当前是声纹音色，MeanVC2 实时套装缺 ${miss.joinToString()}，不启动")
+                    _state.value = _state.value.copy(liveOn = false, liveMsg = tr("缺 MeanVC2 实时套装：{0}", miss.joinToString("、")), mv2MissDialog = miss)
+                    return
+                }
+            }
             LiveService.onStop = { stopAll() }
             L.i("开始 AI 变声：后期效果=${aiPostFxDesc()}")
             LiveService.start(ctx, liveTarget(), _state.value.liveSemis, src, cb)
@@ -1911,6 +1922,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     // ---- MeanVC2 实时套装（fbank/asr/gtm/dit/vocos）的下载与删除：原在「设置 → 实验：MeanVC2 测速」，测速删除后挪到「提取音色」页底部
     fun mv2ModelReady() = MeanVc2Store.ready(ctx)
+    /** 实时套装里本机缺的文件（判定口径与 ModelStore.locate 一致：存在且 > 1 KB） */
+    fun mv2MissingFiles(): List<String> = MeanVc2Stream.FILES.values.filter { f -> java.io.File(MeanVc2Store.dir(ctx), f).let { !(it.isFile && it.length() > 1024) } }
+    fun dismissMv2Miss() { _state.value = _state.value.copy(mv2MissDialog = emptyList()) }
     fun mv2ModelBytes() = MeanVc2Store.sizeBytes(ctx)
     /** 从已启用仓库下载实时套装（已下好则不动）；进度显示在提取页的步骤行，可取消（已下好的分片保留，下次续传） */
     fun mv2ModelDownload() {
