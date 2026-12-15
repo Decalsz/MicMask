@@ -1346,11 +1346,25 @@ object MicInjector {
             done.countDown()
         }.start() }
         // 首次要把约 360 MB 模型拷进 shell 目录；注入服务启动失败（报 ERROR）就立刻返回那条原因
-        val until = System.nanoTime() + 90_000_000_000L
+        // alpha.10（用户 12-15 截图：切到后台约 70 s 后连报两次「传模型超时」）：
+        // ① 时限按模型总大小放宽（90 s 起，按 4 MB/s 估算拷贝，最多 300 s）；
+        // ② App 被系统冻结 / 降频时这段等待也停着，醒来后 nanoTime 一下跳过时限 → 误报。单次等待明显超长（>2 s）就把停住的时间补回时限；
+        // ③ 到时限后再宽限 5 s，注入服务刚好拷完就不算超时
+        val totalMb = files.sumOf { it.second.length() } shr 20
+        var until = System.nanoTime() + (90L + totalMb / 4).coerceAtMost(300L) * 1_000_000_000L
+        var last = System.nanoTime(); var frozenMs = 0L
         while (!done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)) {
             if (errSeq != ph0) return lastErr.ifEmpty { tr("注入服务启动失败") }
-            if (System.nanoTime() > until) return tr("传模型超时")
+            val now = System.nanoTime()
+            val gap = now - last; last = now
+            if (gap > 2_000_000_000L) { until += gap; frozenMs += gap / 1_000_000 }
+            if (now > until) {
+                if (done.await(5, java.util.concurrent.TimeUnit.SECONDS)) break
+                L.w("MicInjector 传模型超时：模型 ${files.size} 个共 ${totalMb}MB，期间 App 被挂起约 ${frozenMs}ms，binder=${binder?.pingBinder()}")
+                return tr("传模型超时：注入服务长时间没有回应。请回到 App 前台再点开始；仍不行请重新激活 Shizuku（或重启手机）后再试。")
+            }
         }
+        if (frozenMs > 0) L.i("MicInjector 传模型期间 App 被挂起约 ${frozenMs}ms，已补回等待时限")
         return err?.let { modelDirHuman(it) }
     }
 

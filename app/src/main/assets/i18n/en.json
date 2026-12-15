@@ -112,7 +112,6 @@
   "仓库里还没有模型": "No models in the repository yet",
   "仓库里还没有素材（清单 sounds 字段）": "No sounds in the repository yet (manifest sounds field)",
   "传模型失败：{0}": "Failed to transfer models: {0}",
-  "传模型超时": "Model transfer timed out",
   "低": "Low",
   "低切": "Low cut",
   "低音炮": "Sub bass",
@@ -2240,5 +2239,6 @@
   "点「仍然下载」后，在你关闭并重新打开 App 之前不会再提醒。": "After you tap \"Download anyway\", you won't be reminded again until you close and reopen the app.",
   "反馈提交失败": "Feedback not sent",
   "反馈服务暂时无法接收（405）。请到腾讯频道的「bug反馈」板块反馈，附上日志（日志页可导出）更好定位问题。": "The feedback service can't accept submissions right now (405). Please report it in the \"bug反馈\" (bug reports) section of our Tencent QQ Channel, and attach your logs (export them on the Logs page) to help us pin it down.",
-  "去腾讯频道": "Open QQ Channel"
+  "去腾讯频道": "Open QQ Channel",
+  "传模型超时：注入服务长时间没有回应。请回到 App 前台再点开始；仍不行请重新激活 Shizuku（或重启手机）后再试。": "Model transfer timed out: the injection service hasn't responded for a long time. Bring the app to the foreground and tap Start again; if it still fails, reactivate Shizuku (or restart your phone) and try again."
 }
