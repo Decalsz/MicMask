@@ -2662,7 +2662,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val r = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching {
                 val path = SoundBoard.buildMim3(ctx, group, author, desc, items)
                 var n = 0
-                if (alsoImport) {
+                if (alsoImport && android.os.Build.VERSION.SDK_INT >= 29) {
                     val tmp = java.io.File(ctx.cacheDir, "self.mim3")
                     // 直接再读一遍生成的文件导入，保证和别人拿到的一致
                     val uri = ctx.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(android.provider.MediaStore.Downloads._ID),

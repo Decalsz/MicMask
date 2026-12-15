@@ -429,7 +429,7 @@ object VoiceSender {
             mainHandler.post(object : Runnable {
                 var tries = 0
                 override fun run() {
-                    val n = runCatching { p.getRoutedDevice()?.productName?.toString() }.getOrNull()
+                    val n = if (android.os.Build.VERSION.SDK_INT >= 28) runCatching { p.getRoutedDevice()?.productName?.toString() }.getOrNull() else null
                     if (!n.isNullOrEmpty()) {
                         lastOutputName = n
                         L.i("VoiceSender 实际输出设备已解析：$n")

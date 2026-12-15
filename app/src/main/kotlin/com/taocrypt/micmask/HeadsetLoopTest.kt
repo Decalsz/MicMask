@@ -346,7 +346,7 @@ object HeadsetLoopTest {
                 start()
             }
             Thread.sleep(400)
-            outName = runCatching { mp.getRoutedDevice()?.productName?.toString() }.getOrNull()
+            outName = if (android.os.Build.VERSION.SDK_INT >= 28) runCatching { mp.getRoutedDevice()?.productName?.toString() }.getOrNull() else null
                 ?: tr("未知")
 
             val loop = readEnergy(recorder, 3.0)
@@ -402,7 +402,7 @@ object HeadsetLoopTest {
             }
             // 等通路建立再读设备名
             Thread.sleep(300)
-            outName = runCatching { mp.getRoutedDevice()?.productName?.toString() }.getOrNull()
+            outName = if (android.os.Build.VERSION.SDK_INT >= 28) runCatching { mp.getRoutedDevice()?.productName?.toString() }.getOrNull() else null
                 ?: tr("未知")
 
             rec.startRecording()

@@ -2183,5 +2183,6 @@
   "{0}（分身 {1}）": "{0} (clone {1})",
   "{0}（工作资料 {1}）": "{0} (work profile {1})",
   "{0}（用户 {1}）": "{0} (user {1})",
-  "主空间和每个分身 / 工作资料里的应用分别列出，可以分别勾选。": "Apps in the main space and in each clone / work profile are listed separately and can be selected separately."
+  "主空间和每个分身 / 工作资料里的应用分别列出，可以分别勾选。": "Apps in the main space and in each clone / work profile are listed separately and can be selected separately.",
+  "Android 9 及以下暂不支持导出音效包到下载目录": "Exporting sound packs to Downloads isn't supported on Android 9 and below"
 }

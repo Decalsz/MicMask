@@ -441,6 +441,8 @@ object L {
         val md = moduleDiag(ctx, full = true)
         out.outputStream().use { writeZip(it, files, 20000, report = report, extra = md) }
         val saved = runCatching {
+            // round5 lint NewApi：MediaStore.Downloads 是 API 29；Android 8 / 9 只分享，不存下载目录
+            if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("Android 9 及以下不支持直接存到下载目录")
             val cv = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, "application/zip")
@@ -462,6 +464,8 @@ object L {
         flushQueue()
         val name = "micmask-logs-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".zip"
         val files = d.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: emptyList()
+        // round5 lint NewApi：MediaStore.Downloads 是 API 29
+        if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("Android 9 及以下不支持直接存到下载目录，请用「分享日志」")
         val cv = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, "application/zip")

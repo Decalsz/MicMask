@@ -160,6 +160,8 @@ object SoundBoard {
 
     /** 写 .mim3（zip）到 下载/MicMask/，返回实际文件名 */
     private fun writeMim3(ctx: Context, g: String, m: org.json.JSONObject, entries: List<Pair<String, (java.io.OutputStream) -> Unit>>): String {
+        // round5 lint NewApi：MediaStore.Downloads 是 API 29
+        if (android.os.Build.VERSION.SDK_INT < 29) throw IllegalStateException(tr("Android 9 及以下暂不支持导出音效包到下载目录"))
         var name = "$g.mim3"
         val cv = android.content.ContentValues().apply {
             put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
