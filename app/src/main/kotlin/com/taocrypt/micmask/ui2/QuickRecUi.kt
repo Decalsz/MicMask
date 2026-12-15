@@ -26,7 +26,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
  * 「悬浮窗录音」按钮（feat/meanvc2 P3，可复用）：选录音源（麦克风 / 其他 App 正在播放的声音）→ 补齐权限（麦克风、悬浮窗、录屏授权）→
- * 打开 [QuickRecService] 悬浮窗。录完由 MainViewModel 按 [target] 处理（提取音色模型 / 添加音效 / 导入本地音频）。
+ * 打开 [QuickRecService] 悬浮窗。录完由 MainViewModel 按 [target] 处理（提取音色 / 添加音效 / 导入本地音频）。
  * [precheck] 返回 false 时不打开（例如还没下载编码器，由调用方弹自己的提示）；[live] 实时变声中不能录麦克风（被注入占用）。
  */
 @Composable

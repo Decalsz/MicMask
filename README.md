@@ -67,12 +67,12 @@ MicMask 在手机本地把你的声音实时转换成另一个音色，并直接
 | --- | --- |
 | Android | 8.0 及以上；Shizuku 注入模式需要 Android 10 及以上 |
 | 架构 | 仅 arm64-v8a |
-| 处理器 | 实测设备为骁龙 8 Gen 3；中端芯片建议使用省电 0.5 秒档；骁龙平台可选 NPU 加速 |
+| 处理器 | 实测设备为骁龙 8 Gen 3、天玑 9400 / 9500；中端芯片建议使用省电 0.5 秒档；骁龙与天玑平台都可选 NPU 加速 |
 | 其他 | 实时注入需要 Shizuku；建议佩戴耳机 |
 
 ## 已知限制
 
-- 端到端约 300 ms 为骁龙 8 Gen 3 标准档实测，其他机型延迟可能更高；性能不足时会自动降到省电档。
+- 端到端约 300 ms 为骁龙 8 Gen 3 标准档实测；开启 NPU 后天玑 9400 / 9500 与骁龙 8 Gen 3 同档（App 状态行延迟实测约 610–690 ms，见下文 NPU 一节）。其他机型延迟可能更高；性能不足时会自动降到省电档。
 - 量化模型相对电脑端有一定音质损失。
 - 外放场景可能啸叫，请戴耳机。
 - 部分机型的系统音频策略不支持注入，实时变声不可用（可用普通模式录播）。
@@ -87,15 +87,16 @@ MicMask **不附带任何音色模型**。在「设置 → 模型仓库」填写
 
 ## NPU 与推理加速
 
-2.1 测试版起，AI 实时变声可以把部分推理交给骁龙 NPU（QNN HTP）：
+2.1 测试版起，AI 实时变声可以把部分推理交给骁龙 NPU（QNN HTP）；2.1.4-alpha.7 起天玑也可以用 NPU（见本节末）：
 
 - **声码器**：自动 / ORT / NEON fp16 / NPU。自动会实测几种方式取最快；NEON fp16 需要 ARMv8.2 半精度指令。
 - **HuBERT 用 NPU**：独立开关；首次使用会在本机改写并编译模型，不比 CPU 快或校验不通过就自动留在 CPU。
 - **NPU 组件**：高通 QNN 运行库按高通自己的许可发布，不属于 MicMask 的开源部分，不随 APK 或仓库分发；首次开启时经你同意后，从 Maven Central 或其国内镜像下载官方包并逐个校验。
-- 支持的骁龙平台按 SoC 自动匹配 HTP 版本（V68–V81）。联发科等非骁龙芯片只用 CPU：天玑 9300 系实测 NNAPI 和 WebGPU 都比 CPU 慢，所以不接。
+- 支持的骁龙平台按 SoC 自动匹配 HTP 版本（V68–V81）。
+- 天玑（Android 12 及以上，测试中）：声码器、HuBERT 和音高（RMVPE）可以交给天玑 NPU（经 Google LiteRT 调用联发科 NPU）。全部开启后实测 App 状态行延迟：OnePlus（天玑 9400，MT6991）前台 688 ms / 后台 666 ms，Xiaomi（天玑 9500，MT6993）前台 682 ms / 后台 668 ms，与 vivo X100（骁龙 8 Gen 3）前台 610–646 ms / 后台 618–637 ms 相当；开 NPU 前这两台天玑前台为 827–986 ms 和 857 ms。天玑 9300 及更低型号未实测 NPU；NNAPI 和 WebGPU 在天玑 9300 系实测都比 CPU 慢，不接。其他芯片只用 CPU。
 - 出错或校验不通过会自动退回 CPU 通路，不影响出声。
 
-各机型实测数据、日志与转换脚本见 [testapps/perftest/results](testapps/perftest/results/README.md)。实测延迟口径仍以「骁龙 8 Gen 3 标准档实测约 300 ms」为准，其他机型以你自己的性能测试为准。
+各机型实测数据、日志与转换脚本见 [testapps/perftest/results](testapps/perftest/results/README.md)。实测延迟口径：端到端「骁龙 8 Gen 3 标准档实测约 300 ms」；App 状态行延迟骁龙 8 Gen 3 与天玑 9400 / 9500（开 NPU）同为约 610–690 ms。其他机型以你自己的性能测试为准。
 
 ## 从源码构建
 
@@ -115,15 +116,36 @@ MicMask **不附带任何音色模型**。在「设置 → 模型仓库」填写
 
 ## 致谢
 
+按功能分组（与 App「关于 → 参考项目」一致）。
+
+**实时变声**
+- [RVC WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)：Retrieval-based Voice Conversion 音色转换
 - [atri-vc](https://github.com/spider996/atri-vc)：本项目的起点，实时 RVC 安卓实现
 - [mobile-rvc](https://github.com/nasuiyile/mobile-rvc)：手机端实时变声参考；原生 NEON fp16 声码器内核移植自该项目，响度跟随、共振峰偏移、相位锁定三项参数也参考了它的实现（MIT，声明见 NOTICE.md）
 - [RVC-Android](https://github.com/ouor/RVC-Android)：安卓端 RVC 推理方案参考
-- [RVC WebUI](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)：Retrieval-based Voice Conversion 音色转换
+
+**声纹变声**
+- [MeanVC2](https://github.com/ASLP-lab/MeanVC2)：实验性的声纹变声引擎，零样本流式音色转换（ASLP-lab，代码与权重 Apache-2.0），模型按需下载
+- [MeanVC2-ONNX](https://github.com/kiarina/meanvc2_onnx)：MeanVC2 的 ONNX 导出（kiarina，Apache-2.0）；MicMask 的 MeanVC2 流式推理与声纹提取逐行移植自其 meanvc2_onnx
+- [Vocos](https://github.com/gemelo-ai/vocos)：MeanVC2 使用的声码器（Copyright (c) 2023 Charactr Inc.，MIT）
+- [WavLM](https://github.com/microsoft/unilm/tree/master/wavlm)：说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）
+- [说话人编码器（UniSpeech）](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification)：提取音色用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发
+
+**文字转语音**
 - [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)：文本转语音
+
+**音高提取与人声处理**
 - [FCPE](https://github.com/CNChTu/FCPE)：可选的快速音高提取模型（MIT），由 MicMask 转成 ONNX 并量化，按需下载
 - [Alkove](https://github.com/alkove-ai/alkove)：可选的声纹聚焦（端侧目标人声提取，Apache-2.0），原生库随 APK，模型按需下载
+
+**推理运行时**
+- [LiteRT](https://github.com/google-ai-edge/LiteRT)：Google 端侧推理引擎（Apache-2.0），天玑 NPU 声码器（测试中）经它调用联发科 NPU
 - [ONNX Runtime](https://github.com/microsoft/onnxruntime)：端侧推理引擎
+
+**系统权限与注入**
 - [Shizuku](https://github.com/RikkaApps/Shizuku)：免 Root 获取 shell 权限
+
+**界面组件**
 - [Miuix](https://github.com/compose-miuix-ui/miuix)：界面组件库
 
 上游与第三方声明见 [NOTICE.md](NOTICE.md)。

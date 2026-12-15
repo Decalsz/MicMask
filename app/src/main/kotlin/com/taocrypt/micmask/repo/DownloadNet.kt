@@ -54,3 +54,67 @@ class SlowDownloadDetector(private val windowMs: Long = DownloadNetRules.SLOW_WI
         return false
     }
 }
+
+/**
+ * round7：下载入口细化（round8 起用于选官网资源下载页锚点，原为腾讯频道搜索 tag）（纯逻辑，不碰 Android / Compose）。[entry] = 入口 DownloadNetHint.TOPIC_*，[item] = 正在下的文件名 / TTS 路径（空 = 还没开始下文件）。
+ * AI 变声 / 文件变声：hubert / rmvpe / fcpe → #RVC基础模型（TOPIC_RVC_BASE），其余（音色合成器、索引、句级模型）→ #RVC音色模型（TOPIC_RVC_VOICE）；
+ * 文字转语音：ref/ 下的参考音色 → #GPT-SoVITS音色模型（TOPIC_TTS_VOICE），其余 → #GPT-SoVITS基础模型（TOPIC_TTS_BASE）；其它入口不变。
+ */
+object DownloadTopic {
+    fun isRvcBase(name: String): Boolean = name.substringAfterLast('/').lowercase().let {
+        it.startsWith("hubert") || it.startsWith("rmvpe") || it.startsWith("fcpe")
+    }
+
+    fun refine(entry: Int, item: String): Int = when {
+        item.isBlank() -> entry
+        entry == DownloadNetHint.TOPIC_MODEL || entry == DownloadNetHint.TOPIC_FILE ->
+            if (isRvcBase(item)) DownloadNetHint.TOPIC_RVC_BASE else DownloadNetHint.TOPIC_RVC_VOICE
+        entry == DownloadNetHint.TOPIC_TTS -> if (item.startsWith("ref/")) DownloadNetHint.TOPIC_TTS_VOICE else DownloadNetHint.TOPIC_TTS_BASE
+        else -> entry
+    }
+}
+
+/**
+ * round8：官网「资源下载」引导页（site/resources/index.html，每类资源一张卡片，锚点 id 固定）。App 内只拼这一个地址 + 锚点，
+ * 不写任何模型仓库 / 网盘地址；页面带 ?r=<id> 或 #<id> 打开时自动滚到对应卡片并高亮（两者都带，兼容会丢掉 # 的浏览器 / 唤起方式）。
+ * 纯逻辑，单测 ResourcePageTest（不调 tr()）。
+ */
+object ResourcePage {
+    /** 官网域名（关于页 AboutLinks.SITE 复用它） */
+    const val SITE = "https://micmask.taocrypt.com/"
+    const val URL = "${SITE}resources/"
+
+    const val RVC_BASE = "rvc-base"
+    const val RVC_VOICE = "rvc-voice"
+    const val MV2_BASE = "meanvc2-base"
+    const val MV2_VOICE = "meanvc2-voice"
+    const val TTS_BASE = "gptsovits-base"
+    const val TTS_VOICE = "gptsovits-voice"
+    const val SOUNDPACK = "soundpack"
+    const val SHIZUKU = "shizuku"
+    val ALL = listOf(RVC_BASE, RVC_VOICE, MV2_BASE, MV2_VOICE, TTS_BASE, TTS_VOICE, SOUNDPACK, SHIZUKU)
+
+    /** 带锚点的资源页地址；[anchor] 为空 = 页面顶部 */
+    fun url(anchor: String? = null): String = if (anchor.isNullOrEmpty()) URL else "$URL?r=$anchor#$anchor"
+
+    /**
+     * 下载入口（DownloadNetHint.TOPIC_*，已经过 [DownloadTopic.refine] 细化）→ 资源页锚点，第一个是主按钮；空 = 区分不了入口，打开页面顶部。
+     * AI 变声 / 文件变声入口还不知道缺哪一类时：本机已有 RVC 基础模型（[rvcBaseReady] = true）→ 只给 RVC 音色；
+     * 没有（false）→ 先基础后音色两个按钮；不知道（null）→ 先音色后基础。文字转语音入口 → 先基础后音色（基础是必需的）。
+     */
+    fun anchors(topic: Int, rvcBaseReady: Boolean? = null): List<String> = when (topic) {
+        DownloadNetHint.TOPIC_MV2 -> listOf(MV2_BASE)
+        DownloadNetHint.TOPIC_SFX -> listOf(SOUNDPACK)
+        DownloadNetHint.TOPIC_RVC_BASE, DownloadNetHint.TOPIC_FCPE -> listOf(RVC_BASE)
+        DownloadNetHint.TOPIC_RVC_VOICE -> listOf(RVC_VOICE)
+        DownloadNetHint.TOPIC_TTS_BASE -> listOf(TTS_BASE)
+        DownloadNetHint.TOPIC_TTS_VOICE -> listOf(TTS_VOICE)
+        DownloadNetHint.TOPIC_MODEL, DownloadNetHint.TOPIC_FILE -> when (rvcBaseReady) {
+            true -> listOf(RVC_VOICE)
+            false -> listOf(RVC_BASE, RVC_VOICE)
+            null -> listOf(RVC_VOICE, RVC_BASE)
+        }
+        DownloadNetHint.TOPIC_TTS -> listOf(TTS_BASE, TTS_VOICE)
+        else -> emptyList()
+    }
+}

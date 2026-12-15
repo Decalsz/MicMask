@@ -48,6 +48,8 @@
         <package android:name="com.tencent.tim" />
         <package android:name="com.tencent.mm" />
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- alpha.10：Magisk Alpha 管理器（安卓 13 以下刷模块卡开机的高发组合，下载模块前警告） -->
+        <package android:name="io.github.vvb2060.magisk" />
         <!-- 加入频道：mqqapi://forward/url 唤起 QQ（resolveActivity 判断有没有应用能接） -->
         <intent>
             <action android:name="android.intent.action.VIEW" />

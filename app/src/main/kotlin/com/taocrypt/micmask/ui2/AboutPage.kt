@@ -74,8 +74,8 @@ object AboutLinks {
     const val HOME = "https://github.com/Taocrypt/MicMask"
     const val RELEASES = "https://github.com/Taocrypt/MicMask/releases"
     const val ISSUES = "https://github.com/Taocrypt/MicMask/issues"
-    /** 官网（暂定主仓库 GitHub Pages，尚未建站） */
-    const val SITE = "https://micmask.taocrypt.com/"
+    /** 官网（GitHub Pages；round8：与资源下载页共用 ResourcePage.SITE） */
+    const val SITE = com.taocrypt.micmask.repo.ResourcePage.SITE
     /** 官网模块下载独立页（site/module/index.html：完整阅读免责声明 + 倒计时后才能下载） */
     const val SITE_MODULE = "${SITE}module/"
     val RELEASE_TAG get() = "$RELEASES/tag/v${BuildConfig.VERSION_NAME}"
@@ -102,24 +102,43 @@ object AboutLinks {
         "https://cdn.jsdelivr.net/gh/Taocrypt/MicMask@main/sponsors/sponsors.json",
     )
 
-    /** 参考项目（关于页摘要、参考项目页共用；README 致谢同顺序）：mobile-rvc 在 RVC-Android 之前，FCPE 在 GPT-SoVITS 之后、Alkove 紧随 FCPE */
-    val REFS get() = listOf(
-        Triple("atri-vc", tr("本项目的起点，实时 RVC 安卓实现"), "https://github.com/spider996/atri-vc"),
-        Triple("mobile-rvc", tr("手机端实时变声参考（状态行、分享导入、文件变声分段等思路）；原生 NEON fp16 声码器内核移植自此项目（MIT）"), "https://github.com/nasuiyile/mobile-rvc"),
-        Triple("RVC-Android", tr("安卓端 RVC 推理方案参考（性能优化思路）"), "https://github.com/ouor/RVC-Android"),
-        Triple("RVC WebUI", tr("Retrieval-based Voice Conversion 音色转换"), "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI"),
-        Triple("GPT-SoVITS", tr("文本转语音与语气参考"), "https://github.com/RVC-Boss/GPT-SoVITS"),
-        Triple("FCPE", tr("可选的快速音高提取模型（MIT），由 MicMask 转成 ONNX 并量化，按需下载"), "https://github.com/CNChTu/FCPE"),
-        Triple("Alkove", tr("可选的声纹聚焦（端侧目标人声提取，Apache-2.0），原生库随 APK，模型按需下载"), "https://github.com/alkove-ai/alkove"),
-        Triple("MeanVC2", tr("实验性的声纹变声引擎：零样本流式音色转换（ASLP-lab，代码与权重 Apache-2.0），模型按需下载"), "https://github.com/ASLP-lab/MeanVC2"),
-        Triple("MeanVC2-ONNX", tr("MeanVC2 的 ONNX 导出（kiarina，Apache-2.0）；MicMask 的 MeanVC2 流式推理与声纹提取逐行移植自其 meanvc2_onnx"), "https://github.com/kiarina/meanvc2_onnx"),
-        Triple("Vocos", tr("MeanVC2 使用的声码器（Copyright (c) 2023 Charactr Inc.，MIT）"), "https://github.com/gemelo-ai/vocos"),
-        Triple("WavLM", tr("说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）"), "https://github.com/microsoft/unilm/tree/master/wavlm"),
-        Triple(tr("说话人编码器（UniSpeech）"), tr("提取音色模型用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发"), "https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification"),
-        Triple("ONNX Runtime", tr("端侧推理引擎"), "https://github.com/microsoft/onnxruntime"),
-        Triple("Shizuku", tr("免 Root 获取 shell 权限，注入麦克风"), "https://github.com/RikkaApps/Shizuku"),
-        Triple("Miuix", tr("界面组件库"), "https://github.com/compose-miuix-ui/miuix"),
+    /**
+     * 参考项目按功能分组（用户 12-15 16:33 定序）：实时变声 → 声纹变声 → 文字转语音 → 音高提取与人声处理 →
+     * 推理运行时 → 系统权限与注入 → 界面组件；组内顺序同样按用户给定。关于页摘要、参考项目页共用；README 致谢列表同分组同序。
+     */
+    val REF_GROUPS get() = listOf(
+        tr("实时变声") to listOf(
+            Triple("RVC WebUI", tr("Retrieval-based Voice Conversion 音色转换"), "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI"),
+            Triple("atri-vc", tr("本项目的起点，实时 RVC 安卓实现"), "https://github.com/spider996/atri-vc"),
+            Triple("mobile-rvc", tr("手机端实时变声参考（状态行、分享导入、文件变声分段等思路）；原生 NEON fp16 声码器内核移植自此项目（MIT）"), "https://github.com/nasuiyile/mobile-rvc"),
+            Triple("RVC-Android", tr("安卓端 RVC 推理方案参考（性能优化思路）"), "https://github.com/ouor/RVC-Android"),
+        ),
+        tr("声纹变声") to listOf(
+            Triple("MeanVC2", tr("实验性的声纹变声引擎：零样本流式音色转换（ASLP-lab，代码与权重 Apache-2.0），模型按需下载"), "https://github.com/ASLP-lab/MeanVC2"),
+            Triple("MeanVC2-ONNX", tr("MeanVC2 的 ONNX 导出（kiarina，Apache-2.0）；MicMask 的 MeanVC2 流式推理与声纹提取逐行移植自其 meanvc2_onnx"), "https://github.com/kiarina/meanvc2_onnx"),
+            Triple("Vocos", tr("MeanVC2 使用的声码器（Copyright (c) 2023 Charactr Inc.，MIT）"), "https://github.com/gemelo-ai/vocos"),
+            Triple("WavLM", tr("说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）"), "https://github.com/microsoft/unilm/tree/master/wavlm"),
+            Triple(tr("说话人编码器（UniSpeech）"), tr("提取音色用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发"), "https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification"),
+        ),
+        tr("文字转语音") to listOf(
+            Triple("GPT-SoVITS", tr("文本转语音与语气参考"), "https://github.com/RVC-Boss/GPT-SoVITS"),
+        ),
+        tr("音高提取与人声处理") to listOf(
+            Triple("FCPE", tr("可选的快速音高提取模型（MIT），由 MicMask 转成 ONNX 并量化，按需下载"), "https://github.com/CNChTu/FCPE"),
+            Triple("Alkove", tr("可选的声纹聚焦（端侧目标人声提取，Apache-2.0），原生库随 APK，模型按需下载"), "https://github.com/alkove-ai/alkove"),
+        ),
+        tr("推理运行时") to listOf(
+            Triple("LiteRT", tr("Google 端侧推理引擎（Apache-2.0），天玑 NPU 声码器（测试中）经它调用联发科 NPU"), "https://github.com/google-ai-edge/LiteRT"),
+            Triple("ONNX Runtime", tr("端侧推理引擎"), "https://github.com/microsoft/onnxruntime"),
+        ),
+        tr("系统权限与注入") to listOf(
+            Triple("Shizuku", tr("免 Root 获取 shell 权限，注入麦克风"), "https://github.com/RikkaApps/Shizuku"),
+        ),
+        tr("界面组件") to listOf(
+            Triple("Miuix", tr("界面组件库"), "https://github.com/compose-miuix-ui/miuix"),
+        ),
     )
+    val REFS get() = REF_GROUPS.flatMap { it.second }
 }
 
 internal fun openUrl(ctx: Context, url0: String) {

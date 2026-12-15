@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.absoluteValue
@@ -230,7 +231,7 @@ fun V2App(vm: MainViewModel) {
                 when (page) {
                     "tts" -> SubPage(tr("文字转语音"), { sub = null }) { TtsPage(vm, st) }
                     "file" -> SubPage(tr("文件变声"), { sub = null }) { FilePage(vm, st) }
-                    "mv2extract" -> SubPage(tr("提取音色模型"), { sub = null }) { Mv2ExtractPage(vm, st) }
+                    "mv2extract" -> SubPage(tr("提取音色"), { sub = null }) { Mv2ExtractPage(vm, st) }
                     "whitelist" -> SubPage(tr("目标应用"), { sub = null }) { WhitelistPage(vm) }
                     "zygtargets" -> SubPage(tr("进程内供音目标应用"), { sub = null }) { WhitelistPage(vm, zyg = true, restart = st.zygRestart) }
                     "theme" -> SubPage(tr("外观"), { sub = null }) { ThemePage(ui) }
@@ -268,6 +269,21 @@ fun V2App(vm: MainViewModel) {
                 top.yukonga.miuix.kmp.basic.TextButton(tr("不再提示"), onClick = { vm.echoHintDone(true) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
+        // alpha.10：安卓 13 以下 + Magisk Alpha，下载模块前再确认一次
+        var moduleRiskAsk by remember { mutableStateOf(false) }
+        LaunchedEffect(st.shellNoRouteAsk) { if (st.shellNoRouteAsk) vm.refreshMagiskAlphaRisk() }
+        if (moduleRiskAsk) {
+            WindowDialog(show = true, title = tr("刷入模块前请注意"), onDismissRequest = { moduleRiskAsk = false }) {
+                MagiskAlphaWarning()
+                top.yukonga.miuix.kmp.basic.TextButton(tr("我已了解风险，继续下载"), onClick = {
+                    moduleRiskAsk = false
+                    runCatching { com.taocrypt.micmask.L.w("模块风险提示：用户确认后继续打开模块下载页") }
+                    openUrl(ctx, AboutLinks.SITE_MODULE)
+                }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                top.yukonga.miuix.kmp.basic.TextButton(tr("取消"), onClick = { moduleRiskAsk = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
         // alpha.32：这台手机的系统不允许 shell（Shizuku / adb）注入麦克风
         if (st.shellNoRouteAsk) {
             WindowDialog(show = true, title = tr("这台手机不能用 Shizuku 注入"), onDismissRequest = { vm.dismissShellNoRoute() }) {
@@ -279,9 +295,10 @@ fun V2App(vm: MainViewModel) {
                     manualJump = Md.slug(com.taocrypt.micmask.inject.ShellRouteGate.MANUAL_HEADING)
                     sub = "manual"
                 }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                if (vm.magiskAlphaRisk.value) MagiskAlphaWarning(Modifier.padding(top = 12.dp))
                 top.yukonga.miuix.kmp.basic.TextButton(tr("下载模块"), onClick = {
                     vm.dismissShellNoRoute()
-                    openUrl(ctx, AboutLinks.SITE_MODULE)
+                    if (vm.magiskAlphaRisk.value) moduleRiskAsk = true else openUrl(ctx, AboutLinks.SITE_MODULE)
                 }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
@@ -334,6 +351,17 @@ fun V2App(vm: MainViewModel) {
             if (kind == com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER && !vm.mvxConsented()) mv2ConsentAsk = true
             else mv2Picker.launch(arrayOf("*/*"))
         })
+        if (vm.shizukuMissing.value) {
+            WindowDialog(show = true, title = tr("没有安装 Shizuku"), onDismissRequest = { vm.shizukuMissing.value = false }) {
+                Text(tr("Shizuku 注入模式需要先安装 Shizuku 并启动它的服务。可以在官网资源下载页下载 Shizuku，安装、启动后回到这里再点「授权 Shizuku」。已 Root 的手机也可以改用 Root 模式。"), fontSize = 14.sp)
+                TextButton(tr("打开资源下载页"), onClick = {
+                    vm.shizukuMissing.value = false
+                    runCatching { com.taocrypt.micmask.L.i("Shizuku 未安装：打开资源下载页 shizuku") }
+                    openUrl(ctx, com.taocrypt.micmask.repo.ResourcePage.url(com.taocrypt.micmask.repo.ResourcePage.SHIZUKU))
+                }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp), colors = ButtonDefaults.textButtonColorsPrimary())
+                TextButton(tr("知道了"), onClick = { vm.shizukuMissing.value = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            }
+        }
         if (mv2ConsentAsk) Mv2EncoderDialog(vm, vm.mvxEncoderReady(), onDismiss = { mv2ConsentAsk = false }, onImport = { mv2Picker.launch(arrayOf("*/*")) })
         if (st.monSpeakerAsk) {
             WindowDialog(show = true, title = tr("外放时打开耳返？"), onDismissRequest = { vm.monSpeakerDone(false) }) {
@@ -346,7 +374,11 @@ fun V2App(vm: MainViewModel) {
         if (st.baseMissDialog && !st.importing) {
             WindowDialog(show = true, title = tr("还缺基础模型"), onDismissRequest = { vm.dismissBaseDialog() }) {
                 Text(tr("自己导入的音色也要用到基础模型（HuBERT 和 RMVPE），这台手机上还没有。\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。"), fontSize = 14.sp)
-                top.yukonga.miuix.kmp.basic.TextButton(tr("知道了"), onClick = { vm.dismissBaseDialog() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                // round6：也可以手动下载基础模型后导入（round8：改为官网资源下载页 #rvc-base，自动滚动高亮）
+                Text(tr("也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后回 App 用「导入模型」导入。"), fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 8.dp))
+                ResourcePageButtons(listOf(com.taocrypt.micmask.repo.ResourcePage.RVC_BASE), top = 12.dp)
+                top.yukonga.miuix.kmp.basic.TextButton(tr("知道了"), onClick = { vm.dismissBaseDialog() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
             }
         }
@@ -1435,9 +1467,9 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
     item { SmallTitle(tr("更多")) }
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
+            ArrowPreference(title = tr("提取音色"), summary = tr("录音或选音频提取声纹，基于 MeanVC2"), onClick = { open("mv2extract") })
             ArrowPreference(title = tr("文件变声"), summary = tr("导入或录制音频整段转换，基于 RVC 合成"), onClick = { open("file") })
             ArrowPreference(title = tr("文字转语音"), summary = tr("输入文字合成语音，基于 GPT-SoVITS 合成"), onClick = { open("tts") })
-            ArrowPreference(title = tr("提取音色模型"), summary = tr("录音或选音频提取声纹，基于 MeanVC2 合成"), onClick = { open("mv2extract") })
         }
     }
 }
@@ -1540,7 +1572,7 @@ private fun ImportRow(vm: MainViewModel, st: UiState) {
             enabled = !st.liveBenching && !st.benchTuning && !st.liveOn, modifier = Modifier.weight(1f))
     }
     // 非联发科机型：实验测速和清除配置放在「高级 → 实验」里（sidefx 修正），这里只给天玑机型（性能测试即联合测速）留清除按钮
-    if (com.taocrypt.micmask.CpuPin.mediaTek && vm.aiSchedPr3()) Row(Modifier.fillMaxWidth().padding(PagePad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (com.taocrypt.micmask.CpuPin.mediaTek && vm.aiSchedPr3()) Row(Modifier.fillMaxWidth().padding(PagePad).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(tr("清除当前测速配置"), onClick = { vm.calibrateVoice(true) }, enabled = !st.liveBenching && !st.benchTuning && !st.liveOn,
             modifier = Modifier.weight(1f))
     }
@@ -1637,7 +1669,7 @@ private fun VoiceItem(vm: MainViewModel, st: UiState, v: String, handle: Modifie
 
 /**
  * 导出音色（phone15）：存成「导入模型」能直接导入的 zip（SAF 保存或系统分享）。
- * 导出前提示版权；可选带上基础模型（HuBERT / RMVPE）。QNN 库与本机缓存不打包（见 MainViewModel.voiceExportFiles）。
+ * 导出前提示版权；可选带上基础模型（HuBERT / RMVPE；该音色音高算法选 FCPE 时另含 FCPE）。QNN 库与本机缓存不打包（见 MainViewModel.voiceExportFiles）。
  */
 @Composable
 private fun VoiceExportDialog(vm: MainViewModel, v: String, onDismiss: () -> Unit) {
@@ -1649,6 +1681,9 @@ private fun VoiceExportDialog(vm: MainViewModel, v: String, onDismiss: () -> Uni
     val hasCfg = remember(v) { cfgOn && vm.vcfgHas(v) }
     var withCfg by remember { mutableStateOf(false) }
     val mb = remember(withBase) { vm.voiceExportBytes(v, withBase) / 1048576f }
+    // round7：基础模型大小按实际要打包的文件算（选 FCPE 时含 FCPE）
+    val baseFcpe = remember(v) { vm.voiceExportBase(v).names.contains(com.taocrypt.micmask.ModelStore.FCPE) }
+    val baseMb = remember(v) { (vm.voiceExportBytes(v, true) - vm.voiceExportBytes(v, false)) / 1048576f }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         // 先关弹窗再 launch 会让这个 launcher 随弹窗一起注销，选完位置收不到结果：SAF 已建好空文件，导出却从没开始（0 B zip）
         if (uri != null) vm.exportVoiceTo(v, uri, withBase, withCfg && hasCfg)
@@ -1660,7 +1695,8 @@ private fun VoiceExportDialog(vm: MainViewModel, v: String, onDismiss: () -> Uni
         Column {
             Text(tr("「{0}」约 {1} MB", vm.voiceLabel(v), "%.1f".format(mb)), fontSize = 14.sp)
             SwitchPreference(checked = withBase, onCheckedChange = { withBase = it }, title = tr("同时打包基础模型"),
-                summary = tr("HuBERT / RMVPE，约 210 MB；对方还没有基础模型时才需要"))
+                summary = if (baseFcpe) tr("HuBERT / RMVPE / FCPE（该音色音高算法是 FCPE），约 {0} MB；对方还没有基础模型时才需要", "%.0f".format(baseMb))
+                    else tr("HuBERT / RMVPE（选 FCPE 音高算法时另含 FCPE），约 {0} MB；对方还没有基础模型时才需要", "%.0f".format(baseMb)))
             if (cfgOn) SwitchPreference(checked = withCfg && hasCfg, onCheckedChange = { withCfg = it }, enabled = hasCfg, title = tr("附带该音色的配置"),
                 summary = if (hasCfg) tr("音高、共振峰、检索、保护、响度、增益、音高算法、相位锁定；对方导入后自动用这套设置")
                     else tr("这个音色还没有单独配置"))
@@ -1928,7 +1964,7 @@ private fun LazyListScope.soundBoardPage(vm: MainViewModel, st: UiState, open: (
                         }
                     }
                 }
-                Text(tr("导出音效包"), Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = st.sfxBusy.isEmpty()) { vm.exportGroup(pack) }
+                Text(tr("导出"), Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = st.sfxBusy.isEmpty()) { vm.exportGroup(pack) }
                     .padding(horizontal = 8.dp, vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
                 // 开关：关闭后不在悬浮窗显示（App 内照常可播）
                 top.yukonga.miuix.kmp.basic.Switch(checked = pack !in st.packsOff, onCheckedChange = { vm.togglePack(pack, it) },
@@ -1958,6 +1994,12 @@ private fun LazyListScope.soundBoardPage(vm: MainViewModel, st: UiState, open: (
                     Text(r.name, fontWeight = FontWeight.SemiBold)
                     Text(listOfNotNull(r.pack, if (r.size > 0) "%.1f MB".format(r.size / 1048576f) else null, if (have) tr("已下载") else null).joinToString(" · "),
                         fontSize = 12.sp, color = Summary)
+                    // round6：下载进度（知道大小时显示百分比进度条，否则显示已下 MB 的不定进度）
+                    if (st.sfxDlId == r.id) {
+                        Spacer(Modifier.height(6.dp))
+                        if (st.sfxDlPct >= 0) LinearProgressIndicator(progress = st.sfxDlPct / 100f) else LinearProgressIndicator()
+                        Text(st.sfxBusy, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 2.dp))
+                    }
                 }
                 IconButton(onClick = { vm.downloadRepoSound(r) }, enabled = st.sfxBusy.isEmpty()) {
                     Icon(if (have) MiuixIcons.Refresh else MiuixIcons.Download, tr("下载"))
@@ -2050,7 +2092,7 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
             // P3：悬浮窗快捷录音，录完作为导入文件处理（音效包 → 「快捷录音」分组；本地音频 → 导入本地音频）
             QuickRecButton(vm, if (fx) com.taocrypt.micmask.QuickRec.TARGET_SFX else com.taocrypt.micmask.QuickRec.TARGET_LOCAL, Modifier.fillMaxWidth(),
                 enabled = st.sfxBusy.isEmpty(), live = st.liveOn)
-            Text(if (fx) tr("音效包为 .mim3 文件：「制作音效包」把手机里的音频打包成 .mim3，「导入音效包」导入别人分享的 .mim3；「添加音效」支持 mp3 等常见音频，可自选分组；每个分组标题右侧「导出音效包」可打包分享。")
+            Text(if (fx) tr("音效包为 .mim3 文件：「制作音效包」把手机里的音频打包成 .mim3，「导入音效包」导入别人分享的 .mim3；「添加音效」支持 mp3 等常见音频，可自选分组；每个分组标题右侧「导出」可打包分享。")
                 else tr("支持 mp3、m4a、wav、ogg、flac 等常见音频。"), fontSize = 12.sp, color = Summary)
         }
     }
@@ -2846,7 +2888,7 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                     TextButton(tr("一键重启"), onClick = { vm.restartZygTargets() }, modifier = Modifier.padding(start = 8.dp))
                 }
             }
-            if (src.any { it.kind != com.taocrypt.micmask.inject.CloneUids.KIND_MAIN }) Text(tr("主空间和每个分身 / 工作资料里的应用分别列出，可以分别勾选。"),
+            if (src.any { it.kind != com.taocrypt.micmask.inject.CloneUids.KIND_MAIN }) Text(tr("主空间和每个分身 / 工作资料里的应用分别列出"),
                 fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
             Text(tr("{0} 个应用", list.size) + if (sel.isNotEmpty()) tr(" · 已选 {0} 个置顶", list.count(isOn)) else "", fontSize = 12.sp, color = Summary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
@@ -3009,5 +3051,18 @@ private fun PermModeCard(vm: MainViewModel, st: UiState, open: (String) -> Unit)
                 "partial" -> tr("模块已部分恢复，另一项仍关闭；点此查看")
                 else -> tr("上次开机异常，模块已自动关闭系统权限与进程内供音，点此恢复")
             }, onClick = { vm.showModuleRescue() })
+    }
+}
+
+/** alpha.10：安卓 13 以下 + Magisk Alpha 刷模块卡开机的醒目警告（红底） */
+@Composable
+internal fun MagiskAlphaWarning(modifier: Modifier = Modifier) {
+    val red = androidx.compose.ui.graphics.Color(0xFFE5484D)
+    androidx.compose.foundation.layout.Column(modifier.fillMaxWidth()
+        .background(red.copy(alpha = 0.12f), androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+        .then(Modifier.border(1.5.dp, red, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))).padding(12.dp)) {
+        Text(tr("⚠ 高风险：可能卡开机"), fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = red)
+        Text(tr("检测到这台手机是安卓 13 以下，并且在用 Magisk Alpha。近期刷入 MicMask 模块后卡开机、卡 fastboot 的反馈基本都是这个组合。\n\n建议先换用官方 Magisk 或 KernelSU 再刷；一定要刷的话，请先备份数据，并确认会用救砖方法（开机看到厂商 logo 时一直按住「音量下」进管理器安全模式，再在管理器里删除 MicMask 模块）。"),
+            fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }

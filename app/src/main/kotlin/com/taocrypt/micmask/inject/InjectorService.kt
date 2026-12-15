@@ -3136,11 +3136,32 @@ class InjectorService : Binder {
                     liveSource = android.media.MediaRecorder.AudioSource.MIC
                     res = ShellAudioRecord.create(liveSource, SR, bufBytes, c, recCompat, log)
                 }
+                // alpha.10（用户 12-15 截图：src 6 / src 1 常规与 native_setup 都 -20，随即 DISARM）：
+                // 麦克风常被刚切走的 App（抖音、录屏、通话）短暂独占，或隐私敏感录音互斥 → 隔一会儿再试几次，第 2 次起翻转隐私敏感标记
+                if (res.rec == null) {
+                    val firstSrc = liveSource
+                    val oldPs = ShellAudioRecord.privacySensitive
+                    for ((i, wait) in longArrayOf(300L, 800L, 1500L).withIndex()) {
+                        if (!running) break
+                        try { Thread.sleep(wait) } catch (_: InterruptedException) { break }
+                        if (i >= 1 && Build.VERSION.SDK_INT >= 30) ShellAudioRecord.privacySensitive = !oldPs
+                        slog('W', "录音创建失败，${wait}ms 后重试（第 ${i + 1}/3 次，源 $firstSrc，隐私敏感=${ShellAudioRecord.privacySensitive}）")
+                        res = ShellAudioRecord.create(firstSrc, SR, bufBytes, c, recCompat, log)
+                        if (res.rec == null && firstSrc != android.media.MediaRecorder.AudioSource.MIC && !(scopeAll && autoNoExclude))
+                            res = ShellAudioRecord.create(android.media.MediaRecorder.AudioSource.MIC, SR, bufBytes, c, recCompat, log)
+                                .also { if (it.rec != null) liveSource = android.media.MediaRecorder.AudioSource.MIC }
+                        else if (res.rec != null) liveSource = firstSrc
+                        if (res.rec != null) { slog('I', "录音重试成功（第 ${i + 1} 次，源 $liveSource）"); break }
+                    }
+                    if (res.rec == null) ShellAudioRecord.privacySensitive = oldPs
+                }
                 recPath = res.path
                 val r = res.rec
                 if (r == null || r.state != android.media.AudioRecord.STATE_INITIALIZED) {
                     runCatching { r?.release() }
-                    lastError = "shell 录音初始化失败（${res.error}）"
+                    lastError = if (res.error.contains("-20") || res.error.contains("Cannot create AudioRecord"))
+                        "麦克风打不开：系统拒绝创建录音（${res.error}）。常见原因是其他 App 正在占用麦克风（通话、录屏、直播、语音输入），或 Shizuku 授权失效。请关掉占用麦克风的 App、重新激活 Shizuku 后再试；仍不行请导出日志反馈。"
+                    else "shell 录音初始化失败（${res.error}）"
                     return null
                 }
                 slog('I', "LIVE 录音路径=${res.path} 强制兼容=$recCompat sdk=${Build.VERSION.SDK_INT} ${Build.MANUFACTURER}/${Build.MODEL}")

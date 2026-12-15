@@ -293,6 +293,9 @@ data class UiState(
     val sfxMonLocal: Boolean = false,
     /** 导入/下载中提示（空=空闲） */
     val sfxBusy: String = "",
+    /** round6：正在下载的仓库素材 id 与进度（-1 = 未知大小 / 未开始） */
+    val sfxDlId: String? = null,
+    val sfxDlPct: Int = -1,
     /** 语音页分类 0=效果包 1=本地音频 */
     val sfxTab: Int = 0,
     /** 音效多选：null = 未在多选 */
@@ -1880,10 +1883,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putBoolean("mv2_spk_consent", true).apply()
         L.i("提取声纹：用户已确认编码器许可（CC BY-SA 3.0）并勾选已取得声音本人同意")
         if (mvxEncoderReady() || mvxBusy()) return
-        if (noRepoBlock("说话人编码器", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER)) return
+        if (noRepoBlock("说话人编码器", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER) { mvxAcceptAndDownload() }) return
         mvxCancel = false; mvxMsg.value = null
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
-            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("说话人编码器"))
+            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("说话人编码器"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_MV2)
             try {
                 mvxStage.value = tr("准备下载…")
                 MeanVc2Store.downloadSpeaker(ctx, mvxRepos()) { p, f ->
@@ -1900,22 +1903,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun mvxDeleteEncoder() {
-        if (mvxBusy()) { toast(tr("正在提取音色模型，完成后再删")); return }
+        if (mvxBusy()) { toast(tr("正在提取音色，完成后再删")); return }
         val mb = MeanVc2Store.speakerSizeMb(ctx)
         MeanVc2Store.deleteSpeaker(ctx)
         L.i("提取声纹：已删除说话人编码器（${mb}MB）")
         toast(tr("已删除说话人编码器（{0} MB）", mb))
     }
-    // ---- MeanVC2 实时套装（fbank/asr/gtm/dit/vocos）的下载与删除：原在「设置 → 实验：MeanVC2 测速」，测速删除后挪到「提取音色模型」页底部
+    // ---- MeanVC2 实时套装（fbank/asr/gtm/dit/vocos）的下载与删除：原在「设置 → 实验：MeanVC2 测速」，测速删除后挪到「提取音色」页底部
     fun mv2ModelReady() = MeanVc2Store.ready(ctx)
     fun mv2ModelBytes() = MeanVc2Store.sizeBytes(ctx)
     /** 从已启用仓库下载实时套装（已下好则不动）；进度显示在提取页的步骤行，可取消（已下好的分片保留，下次续传） */
     fun mv2ModelDownload() {
         if (MeanVc2Store.ready(ctx) || mvxBusy()) return
-        if (noRepoBlock("MeanVC2 模型", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2)) return
+        if (noRepoBlock("MeanVC2 模型", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2) { mv2ModelDownload() }) return
         mvxCancel = false; mvxMsg.value = null
         mvxJob = viewModelScope.launch(Dispatchers.IO) {
-            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"))
+            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_MV2)
             try {
                 mvxStage.value = tr("准备下载…")
                 MeanVc2Store.download(ctx, mvxRepos()) { p, f ->
@@ -1932,15 +1935,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     /**
-     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置；MeanVC2 / 编码器另给「手动导入」）。
-     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）。返回 true = 已拦下
+     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置 / 打开官网资源下载页（round8）；round9 起不再给「手动导入」按钮）。
+     * round6：启用了仓库但里面没有官方仓库（判定与「添加仓库」时同一套 OfficialRepo.isOfficial，见 RepoGate.check）→ 仓库汇总里可能没有基础模型 /
+     * MeanVC2 文件，先弹「没有启用官方模型仓库」提示；用户点「仍然下载」后本进程不再拦，并重新执行 [retry]。
+     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里资源下载页的锚点，见 ResourcePage.anchors；kind 非 0 时为 meanvc2-base）。返回 true = 已拦下
      */
-    private fun noRepoBlock(what: String, kind: Int = 0): Boolean {
-        if (!com.taocrypt.micmask.repo.RepoGate.none(mvxRepos())) return false
-        L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置" + if (kind != 0) "或手动导入" else "")
-        com.taocrypt.micmask.repo.DownloadNetHint.noRepo(kind)
+    private fun noRepoBlock(what: String, kind: Int = 0, topic: Int = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_GENERIC, retry: () -> Unit = {}): Boolean {
+        val st = com.taocrypt.micmask.repo.RepoGate.check(mvxRepos())
+        if (!com.taocrypt.micmask.repo.RepoGate.blocks(st, noOfficialAck)) return false
+        if (st == com.taocrypt.micmask.repo.RepoGate.State.NONE) {
+            L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置 / 官网资源下载页")
+            com.taocrypt.micmask.repo.DownloadNetHint.noRepo(kind, topic)
+        } else {
+            L.w("$what：已启用 ${mvxRepos().size} 个仓库但都不是官方仓库（地址不含 Taocrypt/MicMask），可能缺基础模型 / MeanVC2 文件，先提示")
+            com.taocrypt.micmask.repo.DownloadNetHint.noOfficial(kind, topic) {
+                noOfficialAck = true
+                L.i("$what：用户在「没有官方仓库」提示上选择仍然下载（本次运行不再提示）")
+                retry()
+            }
+        }
         return true
     }
+    /** round6：本次运行里用户已在「没有官方仓库」提示上点过「仍然下载」 */
+    @Volatile private var noOfficialAck = false
 
     // ---- round5：MeanVC2 手动导入（实时套装 fbank/asr/dit/vocos/gtm、说话人编码器 speaker.int8.onnx；可放在一个 zip 里）
     /** 本次导入的累计：校验通过的文件名、出错说明、因未同意许可跳过的编码器 */
@@ -1964,14 +1981,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val parts = ArrayList<String>()
         val streamOk = b.ok.count { it != Mv2Import.SPEAKER.name }
         if (streamOk > 0) parts += if (miss.isEmpty()) tr("MeanVC2 模型已导入，可以用了") else tr("MeanVC2 模型已导入 {0} 个，还缺 {1}", streamOk, miss.joinToString("、"))
-        if (Mv2Import.SPEAKER.name in b.ok) parts += tr("说话人编码器已导入，可以提取音色模型了")
-        if (b.spkNoConsent) parts += tr("说话人编码器没有导入：请先在「提取音色模型」页同意许可说明后再导入")
+        if (Mv2Import.SPEAKER.name in b.ok) parts += tr("说话人编码器已导入，可以提取音色了")
+        if (b.spkNoConsent) parts += tr("说话人编码器没有导入：请先在「提取音色」页同意许可说明后再导入")
         if (b.errs.isNotEmpty()) parts += tr("未导入：{0}", b.errs.joinToString("；"))
         L.i("MeanVC2 手动导入：通过 ${b.ok.joinToString().ifEmpty { "无" }}；失败 ${b.errs.size} 个；实时套装还缺 ${miss.joinToString().ifEmpty { "无" }}")
         return parts.joinToString("；")
     }
 
-    /** 「提取音色模型」页 / 下载失败提示里的「手动导入」：选文件或 zip（可多选） */
+    /** 「提取音色」页 / 下载失败提示里的「手动导入」：选文件或 zip（可多选） */
     fun mv2ImportFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         if (mvxLive()) { toast(tr("正在实时变声，请先停止变声再导入")); return }
@@ -2018,7 +2035,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun mvxCancelJob() { mvxCancel = true; mvxStopRec = true }
     /** 能不能开始提取；不能时返回原因（给用户看） */
     private fun mvxBlocked(): String? = when {
-        mvxLive() -> tr("正在实时变声，请先停止变声再提取音色模型")
+        mvxLive() -> tr("正在实时变声，请先停止变声再提取音色")
         mvxBusy() -> tr("正在处理，请稍候")
         !mvxEncoderReady() -> tr("还没下载说话人编码器")
         else -> null
@@ -2070,21 +2087,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val wav = if (tr0.wav.size > MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) tr0.wav.copyOf(MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) else tr0.wav
-        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取音色模型"))
+        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取音色"))
         val f = MeanVc2Store.speakerFile(ctx) ?: throw IllegalStateException(tr("还没下载说话人编码器"))
         mvxStage.value = tr("加载说话人编码器…")
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
         val emb = MeanVc2Speaker.load(f, threads).use { enc ->
             L.i("提取声纹：编码器已加载 ${enc.loadMs}ms（线程 $threads）")
             if (mvxCancel) throw java.util.concurrent.CancellationException()
-            mvxStage.value = tr("正在提取音色模型…")
+            mvxStage.value = tr("正在提取音色…")
             val t0 = System.nanoTime()
             enc.embed(wav).also { L.i("提取声纹：编码 ${wav.size * 1000L / MeanVc2Speaker.SR}ms 音频用时 ${(System.nanoTime() - t0) / 1_000_000}ms，模长 ${"%.3f".format(kotlin.math.sqrt(it.sumOf { v -> v.toDouble() * v }))}") }
         }
         L.i("提取声纹：编码器已释放")
         mvxResult.value = Mv2Extracted(emb, tr0.voicedMs, wav.size * 1000 / MeanVc2Speaker.SR, src)
     }
-    /** 快捷录音（悬浮窗）交回：提取音色模型 / 音效包添加到「快捷录音」分组 / 导入本地音频 / 文件变声的待转换文件（round5） */
+    /** 快捷录音（悬浮窗）交回：提取音色 / 音效包添加到「快捷录音」分组 / 导入本地音频 / 文件变声的待转换文件（round5） */
     private fun onQuickRec(r: QuickRec.Result) {
         val u = Uri.fromFile(r.file)
         L.i("快捷录音：处理 ${r.target} ${r.file.name} ${r.ms}ms 来源 ${if (r.src == 1) "其他 App 的声音" else "麦克风"}")
@@ -2116,7 +2133,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         val r = mvxResult.value ?: return
         if (mvxLive()) { mvxMsg.value = tr("正在实时变声，试听会抢 CPU，请先停止变声"); return }
-        if (!MeanVc2Store.ready(ctx) && noRepoBlock("试听（MeanVC2 模型）", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2)) return
+        if (!MeanVc2Store.ready(ctx) && noRepoBlock("试听（MeanVC2 模型）", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2) { mvxPreviewToggle() }) return
         if (mvxBusy()) { mvxMsg.value = tr("正在处理，请稍候"); return }
         mvxPreview.value = 1; mvxMsg.value = null
         viewModelScope.launch(Dispatchers.IO) {
@@ -2124,7 +2141,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val f = mvxPrevFile()
                 if (mvxPrevFor !== r || !f.isFile) {
                     if (!MeanVc2Store.ready(ctx)) {
-                        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"))
+                        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_MV2)
                         try {
                             mvxStage.value = tr("准备下载…")
                             MeanVc2Store.download(ctx, mvxRepos()) { p, fl ->
@@ -2213,9 +2230,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun fcpeDownload(onDone: (Boolean) -> Unit) {
         if (fcpeJob?.isActive == true) return
-        if (noRepoBlock("FCPE 音高模型")) { onDone(false); return }
+        if (noRepoBlock("FCPE 音高模型", topic = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_FCPE) { fcpeDownload(onDone) }) { onDone(false); return }
         fcpeJob = viewModelScope.launch(Dispatchers.IO) {
-            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("FCPE 音高模型"))
+            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("FCPE 音高模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_FCPE)
             val ok = try {
                 fcpeProgress.value = tr("准备下载…")
                 val urls = _state.value.repos.filter { it.on }.map { it.url }
@@ -2731,13 +2748,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun stopPreview() { SoundPreview.stop(); if (_state.value.sfxPreview != null) _state.value = _state.value.copy(sfxPreview = null) }
+    /**
+     * 仓库素材下载。round6：进度（有大小时百分比，否则已下 MB）显示在素材行和「导入音效包」按钮上；走下载前台服务（DownloadService，
+     * start / stop 经 FgStopGate 配对，立刻失败也不会在 startForeground 前 stopService）；慢速 / 网络失败弹「下载慢或中断？」音效包版。
+     */
     fun downloadRepoSound(r: com.taocrypt.micmask.repo.ModelRepo.RSound) {
         if (_state.value.sfxBusy.isNotEmpty()) return
-        _state.value = _state.value.copy(sfxBusy = tr("正在下载 {0}…", r.name))
+        _state.value = _state.value.copy(sfxBusy = tr("正在下载 {0}…", r.name), sfxDlId = r.id, sfxDlPct = -1)
+        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("音效包素材"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_SFX)
+        L.i("素材下载开始：${r.id}（${r.size} B）")
         viewModelScope.launch {
-            val res = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { com.taocrypt.micmask.repo.ModelRepo.downloadSound(ctx, r) } }
-            _state.value = _state.value.copy(sfxBusy = "", sounds = SoundBoard.list(ctx),
-                toast = res.fold({ tr("已加入音效包：{0}", r.name) }, { L.e("素材下载失败", it); tr("下载失败：{0}", it.message) }))
+            val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                try {
+                    runCatching { com.taocrypt.micmask.repo.ModelRepo.downloadSound(ctx, r) { n ->
+                        val pct = if (r.size > 0) (n * 100 / r.size).toInt().coerceIn(0, 100) else -1
+                        val busy = if (pct >= 0) tr("正在下载 {0} {1}%", r.name, pct) else tr("正在下载 {0}（{1} MB）", r.name, "%.1f".format(n / 1048576f))
+                        _state.value = _state.value.copy(sfxBusy = busy, sfxDlPct = pct)
+                        com.taocrypt.micmask.repo.DownloadService.progress(ctx, if (pct >= 0) pct / 100f else 0f, r.name)
+                    } }
+                } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx) }
+            }
+            _state.value = _state.value.copy(sfxBusy = "", sfxDlId = null, sfxDlPct = -1, sounds = SoundBoard.list(ctx),
+                toast = res.fold({ L.i("素材下载完成：${r.id}"); tr("已加入音效包：{0}", r.name) },
+                    { L.e("素材下载失败 ${r.id}", it); tr("下载失败：{0}", it.message ?: it.javaClass.simpleName) + dlNetNote(it) }))
         }
     }
     /** 自定义分组：多个音频打包成 .mim3（原样不转码），可选同时导入本机 */
@@ -3046,6 +3079,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissBenchDialog() { _state.value = _state.value.copy(benchDialog = null) }
     fun baseMissing(): Boolean = ModelStore.locate(ctx, ModelStore.HUBERT) == null || ModelStore.locate(ctx, ModelStore.RMVPE) == null
     fun dismissBaseDialog() { _state.value = _state.value.copy(baseMissDialog = false) }
+    /** alpha.10：安卓 13 以下 + Magisk Alpha（刷模块卡开机高发），下载模块提示里加醒目警告 */
+    val magiskAlphaRisk = androidx.compose.runtime.mutableStateOf(false)
+    fun refreshMagiskAlphaRisk() { Thread { val r = runCatching { com.taocrypt.micmask.inject.MicInjector.magiskAlphaRisk(ctx) }.getOrDefault(false); android.os.Handler(android.os.Looper.getMainLooper()).post { magiskAlphaRisk.value = r } }.start() }
     fun dismissShellNoRoute() { _state.value = _state.value.copy(shellNoRouteAsk = false) }
     /** 2.1.4：模块自救对话框——设置里手动打开（没有自救记录时按当前状态显示） */
     fun showModuleRescue() {
@@ -3446,11 +3482,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun downloadRepoModel(m: com.taocrypt.micmask.repo.ModelRepo.RModel, onlyMissing: Boolean = false) {
-        if (noRepoBlock("模型 ${m.id}")) return
+        if (noRepoBlock("模型 ${m.id}", topic = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_MODEL) { downloadRepoModel(m, onlyMissing) }) return
         val man = repoManifest ?: return
         if (_state.value.dlId != null || com.taocrypt.micmask.inject.MicInjector.liveOn) return
         _state.value = _state.value.copy(dlId = m.id, dlProgress = 0f, dlName = "")
-        com.taocrypt.micmask.repo.DownloadService.start(ctx, m.name.ifBlank { m.id })
+        com.taocrypt.micmask.repo.DownloadService.start(ctx, m.name.ifBlank { m.id }, com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_MODEL)
         viewModelScope.launch {
             val r = try { kotlinx.coroutines.withContext(Dispatchers.IO) {
                 runCatching { com.taocrypt.micmask.repo.ModelRepo.download(ctx, man, m, onlyMissing) { p, n -> _state.value = _state.value.copy(dlProgress = p, dlName = n); com.taocrypt.micmask.repo.DownloadService.progress(ctx, p, n) } }
@@ -3465,17 +3501,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从模型仓库下载文件变声（句级）模型，只下缺的 */
     fun downloadFileModel() {
         if (_state.value.dlId != null) return
-        if (noRepoBlock("句级模型")) return
+        if (noRepoBlock("句级模型", topic = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_FILE) { downloadFileModel() }) return
         val man = repoManifest
         if (man == null) { refreshRepo(); _state.value = _state.value.copy(toast = tr("正在获取仓库清单，稍后再点一次")); return }
         _state.value = _state.value.copy(dlId = "file", dlProgress = 0f, dlName = "")
-        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("句级模型"))
+        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("句级模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_FILE)
         viewModelScope.launch {
             val r = try { kotlinx.coroutines.withContext(Dispatchers.IO) {
                 runCatching { com.taocrypt.micmask.repo.ModelRepo.downloadFileModel(ctx, man) { p, n -> _state.value = _state.value.copy(dlProgress = p, dlName = n); com.taocrypt.micmask.repo.DownloadService.progress(ctx, p, n) } }
             } } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx) }
             _state.value = _state.value.copy(dlId = null, dlName = "",
-                toast = r.fold({ tr("句级模型已就绪") }, { L.e("句级模型下载失败", it); tr("下载失败：{0}", it.message) + dlNetNote(it) }))
+                toast = r.fold({ tr("句级模型已就绪") }, { L.e("句级模型下载失败", it); tr("下载失败：{0}", it.message) + dlFailNote(it, com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_FILE) }))
             refreshModels()
         }
     }
@@ -3483,17 +3519,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 从模型仓库下载 TTS 全套（模型 + 参考特征），只下缺的 */
     fun downloadTts() {
         if (_state.value.dlId != null) return
-        if (noRepoBlock("TTS 模型")) return
+        if (noRepoBlock("TTS 模型", topic = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_TTS) { downloadTts() }) return
         val man = repoManifest
         if (man == null) { refreshRepo(); _state.value = _state.value.copy(toast = tr("正在获取仓库清单，稍后再点一次")); return }
         _state.value = _state.value.copy(dlId = "tts", dlProgress = 0f, dlName = "")
-        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("TTS 模型"))
+        com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("TTS 模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_TTS)
         viewModelScope.launch {
             val r = try { kotlinx.coroutines.withContext(Dispatchers.IO) {
                 runCatching { com.taocrypt.micmask.repo.ModelRepo.downloadTts(man, TtsAssetStore.dir(ctx)) { p, n -> _state.value = _state.value.copy(dlProgress = p, dlName = n); com.taocrypt.micmask.repo.DownloadService.progress(ctx, p, n) } }
             } } finally { com.taocrypt.micmask.repo.DownloadService.stop(ctx) }
             _state.value = _state.value.copy(dlId = null, dlName = "",
-                toast = r.fold({ tr("TTS 模型已就绪") }, { L.e("TTS 下载失败", it); tr("TTS 下载失败：{0}", it.message) + dlNetNote(it) }))
+                toast = r.fold({ tr("TTS 模型已就绪") }, { L.e("TTS 下载失败", it); tr("TTS 下载失败：{0}", it.message) + dlFailNote(it, com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_TTS) }))
             refreshTtsModels()
         }
     }
@@ -3578,7 +3614,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * 导出包 = 「导入模型」能直接吃的 zip：音色的流式合成器（<音色>_stream[_b50]_<qdq|fp32|d8|compat>.onnx）、
      * 检索索引（<音色>_stream_index.bin）、说明文件 micmask-voice.json（显示名、文件清单、导出版本）。
-     * 可选带上基础模型（HuBERT / RMVPE，导入方没有时才需要）。
+     * 可选带上基础模型（HuBERT / RMVPE；该音色的音高算法是 FCPE 时另含 FCPE，见 [VoiceExportBase]；导入方没有时才需要）。
      * 本机生成的缓存（QNN 上下文 *.ctx.onnx、NEON 拆分前半图 *.pre.onnx、ORT 优化缓存 *.ort、测速结果）和 QNN 运行库一律不打包：
      * 文件名只按 VOICE_RE / INDEX_RE 精确匹配，另外再按关键字兜底排除。
      */
@@ -3586,8 +3622,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val bad = Regex("(?i)(qnn|htp|\\.ctx\\.|\\.pre\\.onnx$|\\.ort$|\\.so$|\\.part$|libQnn|cdsp)")
         val fs = ModelStore.voiceFiles(ctx, v).filter { it.length() > 1024 && !bad.containsMatchIn(it.name) }
             .distinctBy { it.name }.sortedBy { it.name }
-        val base = if (withBase) listOf(ModelStore.HUBERT, ModelStore.RMVPE).mapNotNull { ModelStore.locate(ctx, it) } else emptyList()
+        val base = if (withBase) voiceExportBase(v).names.mapNotNull { ModelStore.locate(ctx, it) } else emptyList()
         return fs + base
+    }
+    /**
+     * round7：该音色导出时用的音高算法——总开关开、该音色有单独配置且不是当前生效的音色时取它自己的配置，否则取全局（当前音色的配置就是全局值；
+     * 没有单独配置的音色切过去时沿用全局）
+     */
+    fun voiceF0Fcpe(v: String): Boolean {
+        val own = if (vcfgEnabled() && vcfgHas(v) && v != prefs.getString(VoiceCfg.KEY_ACTIVE, null)) vcfgGet(v) else null
+        return own?.let { it.f0 == "fcpe" } ?: aiF0Fcpe()
+    }
+    /** round7：导出音色要打包的基础模型文件名（本机有的）；选 FCPE 时 HuBERT + FCPE + RMVPE */
+    fun voiceExportBase(v: String): VoiceExportBase.Pick =
+        VoiceExportBase.pick(voiceF0Fcpe(v), { ModelStore.locate(ctx, it) != null }, ModelStore.HUBERT, ModelStore.RMVPE, ModelStore.FCPE)
+    /** 导出日志：打包了哪些基础模型 */
+    private fun voiceExportBaseLog(v: String, withBase: Boolean): String {
+        if (!withBase) return "基础模型=否"
+        val p = voiceExportBase(v)
+        return "基础模型=[${p.names.joinToString()}]（音高算法 ${if (voiceF0Fcpe(v)) "FCPE" else "RMVPE"}" +
+            (if (p.fcpeMissing) "，本机没有 ${ModelStore.FCPE}，只打包 HuBERT / RMVPE" else "") + "）"
     }
     fun voiceExportBytes(v: String, withBase: Boolean): Long = voiceExportFiles(v, withBase).sumOf { it.length() }
     fun voiceExportName(v: String): String {
@@ -3624,7 +3678,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(toast = tr("正在导出 {0}…", voiceLabel(v)))
         viewModelScope.launch(Dispatchers.IO) {
             val r = runCatching { ctx.contentResolver.openOutputStream(uri, "w")!!.use { writeVoiceZip(it, v, withBase, withCfg) } }
-            r.onSuccess { L.i("UI 导出音色 $v → $uri（$it 个文件，基础模型=${withBase} 音色配置=${withCfg && vcfgHas(v)}）") }.onFailure { L.e("导出音色 $v 失败", it) }
+            r.onSuccess { L.i("UI 导出音色 $v → $uri（$it 个文件，${voiceExportBaseLog(v, withBase)} 音色配置=${withCfg && vcfgHas(v)}）") }.onFailure { L.e("导出音色 $v 失败", it) }
             _state.value = _state.value.copy(toast = r.fold({ tr("已导出 {0}（{1} 个文件）", voiceLabel(v), it) }, { tr("导出失败：{0}", it.message) }))
         }
     }
@@ -3636,7 +3690,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(ctx.cacheDir, "voiceshare").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                 val f = File(dir, voiceExportName(v))
                 f.outputStream().use { writeVoiceZip(it, v, withBase, withCfg) }
-                L.i("UI 导出音色 $v 用于分享：${f.name} ${f.length() shr 20}MB（基础模型=${withBase} 音色配置=${withCfg && vcfgHas(v)}）")
+                L.i("UI 导出音色 $v 用于分享：${f.name} ${f.length() shr 20}MB（${voiceExportBaseLog(v, withBase)} 音色配置=${withCfg && vcfgHas(v)}）")
                 f
             }.onFailure { L.e("导出音色 $v 失败", it) }
             r.exceptionOrNull()?.let { e -> _state.value = _state.value.copy(toast = tr("导出失败：{0}", e.message)) }
@@ -3938,6 +3992,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun dlNetNote(t: Throwable?): String =
         if (com.taocrypt.micmask.repo.DownloadNetHint.failed(t)) tr("（通常是网络问题，与 App 无关）") else ""
 
+    /** round6（第 9 项）：文件变声 / TTS 模型下载失败：网络问题弹「下载慢或中断？」，其它原因（仓库里没有、校验失败…）弹「模型下载失败」+ 腾讯频道说明（round7：按正在下的文件分基础 / 音色 tag，见 DownloadNetHint.refine） */
+    private fun dlFailNote(t: Throwable?, topic: Int): String {
+        val n = dlNetNote(t)
+        if (n.isEmpty() && t !is java.util.concurrent.CancellationException)
+            com.taocrypt.micmask.repo.DownloadNetHint.modelFail(t?.message ?: t?.javaClass?.simpleName ?: tr("未知错误"), topic)
+        return n
+    }
+
     /** 是否已在系统电池优化白名单 */
     fun batteryWhitelisted(): Boolean = runCatching {
         (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
@@ -4023,6 +4085,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!on && !inj.forceNormal && !inj.shizukuPermitted()) requestShizuku() else refreshInjectState()
     }
 
+    /** alpha.10：「未安装 Shizuku」弹窗 */
+    val shizukuMissing = androidx.compose.runtime.mutableStateOf(false)
+    /** 官方 Shizuku 包是否已安装（manifest <queries> 已声明）；没运行时才用来区分「没装」和「没启动」，第三方版 / Sui 运行着就不会走到这里 */
+    private fun shizukuInstalled(): Boolean = runCatching {
+        ctx.packageManager.getPackageInfo(com.taocrypt.micmask.inject.ShizukuCompatGate.OFFICIAL_PKG, 0); true
+    }.getOrDefault(false)
+
     fun requestShizuku() {
         if (com.taocrypt.micmask.inject.MicInjector.rootMode) {
             com.taocrypt.micmask.inject.MicInjector.requestShizuku { ok ->
@@ -4031,7 +4100,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (!com.taocrypt.micmask.inject.MicInjector.shizukuRunning()) { toast(tr("Shizuku 没有运行，请先打开 Shizuku 并启动服务")); refreshInjectState(); return }
+        if (!com.taocrypt.micmask.inject.MicInjector.shizukuRunning()) {
+            // alpha.10（用户 12-15 16:57）：没装 Shizuku 时弹窗并给资源页按钮；装了没启动照旧提示启动服务
+            if (!shizukuInstalled()) { L.i("Shizuku 授权：未检测到已安装的 Shizuku，弹窗引导去资源页"); shizukuMissing.value = true }
+            else toast(tr("Shizuku 没有运行，请先打开 Shizuku 并启动服务"))
+            refreshInjectState(); return
+        }
         com.taocrypt.micmask.inject.MicInjector.requestShizuku(ctx) { ok ->
             L.i("Shizuku 授权结果：$ok")
             if (!ok) toast(tr("Shizuku 授权被拒绝"))

@@ -711,6 +711,16 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
     var busy by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf("") }
     val toast = { m: String -> Toast.makeText(ctx, m, Toast.LENGTH_LONG).show() }
+    // round9（用户 12-15 16:48）：反馈接口返回 405 时弹窗，引导去腾讯频道「bug反馈」板块
+    var fb405 by remember { mutableStateOf(false) }
+    if (fb405) WindowDialog(show = true, title = tr("反馈提交失败"), onDismissRequest = { fb405 = false }) {
+        Column {
+            Text(tr("反馈服务暂时无法接收（405）。请到腾讯频道的「bug反馈」板块反馈，附上日志（日志页可导出）更好定位问题。"), fontSize = 14.sp)
+            TextButton(tr("去腾讯频道"), onClick = { fb405 = false; openQqChannel(ctx) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                colors = ButtonDefaults.textButtonColorsPrimary())
+            TextButton(tr("知道了"), onClick = { fb405 = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_SHOTS)) { uris ->
         val add = ArrayList<Shot>()
@@ -808,6 +818,8 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
                             toast(tr("反馈已提交，感谢！"))
                             BeaconHub.event("feedback", mapOf("log" to withLog, "shots" to shots.size))
                             content = ""; contact = ""; shots = emptyList(); withLog = true
+                        } else if (err != null && Regex("""(^|\D)405(\D|$)""").containsMatchIn(err)) {
+                            L.w("反馈：提交失败 $err，弹窗引导去腾讯频道 bug反馈 板块"); fb405 = true
                         } else toast(tr("提交失败：{0}", when (err) { "network" -> tr("网络错误"); null -> tr("未知错误"); else -> err }))
                     }
                 }
