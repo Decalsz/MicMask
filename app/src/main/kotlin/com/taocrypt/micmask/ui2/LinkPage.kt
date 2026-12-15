@@ -549,9 +549,6 @@ private fun LinkAdvanced(st: UiState) {
                 summary = (if (codec == 0) tr("约 45 kbps，丢包时能补回") else tr("约 800 kbps，无压缩，丢包只能跳过")) + tr("。本机接收时，对方按这里的编码发给本机；本机发送时，按接收方的设置发（如电脑版「接收编码」），不看这里") +
                     tr("。改了立即通知已连接的设备"),
                 onSelectedIndexChange = { codec = it; LinkHub.setCodecPref(it) })
-            // 协议修订 2（B9b）：立体声发送（实验，默认关）
-            if (ls.proto == LinkHub.PROTO_MM) SwitchPreference(checked = ls.stereoTx, onCheckedChange = { LinkHub.setStereoTx(it) }, title = tr("立体声发送（实验）"),
-                summary = tr("只在发原始麦克风（没开变声）、对方支持立体声（新版电脑版）时用双声道发送，适合用手机录音乐 / 环境声；对方是旧版或手机时自动按单声道。很多手机的麦克风本身是单声道，打开也不一定有立体声效果"))
             if (ls.proto == LinkHub.PROTO_MM) {
                 WindowDropdownPreference(items = listOf(tr("关"), tr("自动（远端回传优先，没有时听原声）"), tr("只听远端回传")), selectedIndex = ls.monMode, title = tr("传音耳返"),
                     summary = tr("耳返放最终送进目标应用的那路：接收注入时放收到并注入的声音（例如电脑变声软件传回的）；只发送且本机在变声时放本机变声结果；只发送、没变声时请对方回传它收到的声音（低码率），都没有时可放本地原声（会标明是原声）。请戴耳机") +
@@ -561,6 +558,9 @@ private fun LinkAdvanced(st: UiState) {
                     summary = tr("对方传回的声音偏小时调大，只影响你自己听到的耳返，不改变送进目标应用和发给对方的声音；放大后自动软限幅，不会爆音"),
                     onSelectedIndexChange = { LinkHub.setMonGain(it) })
             }
+            // 协议修订 2（B9b）：立体声发送（默认关；alpha.10 去掉「实验」并移到传音耳返 / 耳返音量下面）
+            if (ls.proto == LinkHub.PROTO_MM) SwitchPreference(checked = ls.stereoTx, onCheckedChange = { LinkHub.setStereoTx(it) }, title = tr("立体声发送"),
+                summary = tr("只在发原始麦克风（没开变声）、对方支持立体声（新版电脑版）时用双声道发送，适合用手机录音乐 / 环境声；对方是旧版或手机时自动按单声道。很多手机的麦克风本身是单声道，打开也不一定有立体声效果"))
             val ctxA = LocalContext.current
             // round8：从系统授权页回来（ON_RESUME）时重新检查，已允许就直接打开，不用再点一次
             var overlayPending by remember { mutableStateOf(false) }
@@ -584,7 +584,7 @@ private fun LinkAdvanced(st: UiState) {
                         .onFailure { com.taocrypt.micmask.L.w("打开悬浮窗授权页失败：${it.message}") }
                 } else { LinkHub.setOverlay(on); com.taocrypt.micmask.link.LinkOverlayService.sync(ctxA) }
             }, title = tr("性能悬浮窗"), summary = tr("屏幕顶部状态栏下方一个小胶囊：端到端延迟、抖动 / 缓冲、丢包、码率、对方推理耗时、CPU。单击切换完整 / 精简，长按后拖动"))
-            // round10：隧道内不加密排在最后（顺序：自动连接 → 本机名称 → 传输协议 → 编码偏好 → 传音耳返 → 性能悬浮窗 → 隧道内不加密）
+            // round10：隧道内不加密排在最后（顺序：自动连接 → 本机名称 → 传输协议 → 编码偏好 → 传音耳返 → 立体声发送 → 性能悬浮窗 → 隧道内不加密）
             if (ls.proto == LinkHub.PROTO_MM) {
                 var warnPlain by remember { mutableStateOf(false) }
                 SwitchPreference(checked = ls.plainOn, onCheckedChange = { if (it) warnPlain = true else LinkHub.setPlain(false) }, title = tr("隧道内不加密"),

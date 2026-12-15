@@ -2017,7 +2017,7 @@ object LinkHub {
     fun setStereoTx(on: Boolean) {
         prefs()?.edit()?.putBoolean("link_stereo_tx", on)?.apply()
         upd { it.copy(stereoTx = on) }
-        L.i("传音：立体声发送（实验）${if (on) "开（只在发原始麦克风、对方支持立体声时生效；不支持时按单声道）" else "关"}")
+        L.i("传音：立体声发送${if (on) "开（只在发原始麦克风、对方支持立体声时生效；不支持时按单声道）" else "关"}")
     }
 
     /**
