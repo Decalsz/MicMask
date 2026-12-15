@@ -24,7 +24,7 @@
 #include <unistd.h>
 
 #ifndef MM_ZYG_VERSION
-#define MM_ZYG_VERSION "4"   // = module.prop versionCode = App MicInjector.MODULE_BUILD（micmask_shm.h 的 MM_MODULE_BUILD 是共享内存头的构建号，布局没变仍为 3）
+#define MM_ZYG_VERSION "5"   // = module.prop versionCode = App MicInjector.MODULE_BUILD（micmask_shm.h 的 MM_MODULE_BUILD 是共享内存头的构建号，布局没变仍为 3）
 #endif
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "MicMaskZyg", __VA_ARGS__)
 
