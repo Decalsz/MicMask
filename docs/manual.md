@@ -1,5 +1,5 @@
 # MicMask 使用手册
-<!-- manual-rev: 2026120163 -->
+<!-- manual-rev: 2026120164 -->
 
 > 本手册按 MicMask 2.1.3（正式版）编写。手册随项目更新，App 内「设置 → 其他 → 使用教程」会自动拉取最新版。
 
@@ -35,7 +35,7 @@
 第一次用，照着这三步做就行，细节后面再看。
 
 1. **装好**：从 [GitHub Releases](https://github.com/Taocrypt/MicMask/releases/latest) 下载 `MicMask-<版本>-android-arm64-v8a.apk` 安装。再装一个 [Shizuku](https://shizuku.rikka.app/) 并按它的提示启动（手机已 ROOT 可以不装，见[运行模式](#运行模式)）。打开 MicMask，**设置 → 运行模式** 选「Shizuku 模式」（或「ROOT 模式」），在弹出的授权框里点允许。
-2. **准备音色（模型）**：MicMask 不自带音色。在 **设置 → 模型仓库** 添加一个你信任的仓库，回到底栏 **变声 → AI 变声**，在「模型仓库」里下载一个音色；手里已有模型文件的，点「导入模型」或把文件分享到「导入到 MicMask」。下载 / 导入后点一下它，选中。
+2. **准备音色（模型）**：MicMask 不自带音色。在 **设置 → 模型仓库** 添加一个你信任的仓库，回到底栏 **变声 → AI 变声**，在「模型仓库」里下载一个音色；手里已有模型文件的，点「导入模型」或把文件分享到「导入到 MicMask」（在线下载不了时，可以到官网[资源下载页](https://micmask.taocrypt.com/resources/)用网盘下载基础模型和音色）。下载 / 导入后点一下它，选中。
 3. **点开始**：在 **变声 → AI 变声** 点顶部卡片的「开始」，然后切到微信、QQ、游戏里正常说话，对方听到的就是变声后的声音。想先听效果：按住「按住 录制预览」说一句，松手回放。
 
 > 第一次用建议点一次「性能测试」（在本地音色列表上方），让 App 按你的手机自动调好参数。延迟参考：骁龙 8 Gen 3 标准档实测约 300 ms。
@@ -139,7 +139,7 @@ MicMask 是一款安卓端的**原生实时 AI 变声软件**。它在手机本�
 
 准备步骤：
 
-1. 安装 Shizuku：从 [Shizuku 官网](https://shizuku.rikka.app/) 或应用商店下载。
+1. 安装 Shizuku：从 [Shizuku 官网](https://shizuku.rikka.app/) 或应用商店下载（也可以在 MicMask 官网[资源下载页](https://micmask.taocrypt.com/resources/#shizuku)用网盘下载最新版）。
 2. 启动 Shizuku：
    - **Android 11 及以上**：在开发者选项中打开「无线调试」，在 Shizuku 里选择「通过无线调试启动」，按提示配对。
    - **Android 10**：需要连接电脑，用 adb 执行 Shizuku 给出的启动命令。
@@ -852,11 +852,11 @@ MicMask 第一次识别到这种情况时，会提示「检测到第三方 Shizu
 
 1. 换用备用仓库：在「设置 → 模型仓库」添加或切换，地址可在 QQ 群或腾讯频道获取。
 2. 换个网络，比如改用移动数据（很多用户反馈会变快）。
-3. 去腾讯频道「素材分享」板块按 tag 搜索下载，回 App 导入（下载提示会按下载入口给出对应的 tag）：
-   - AI 变声 / 文件变声（两者共用）：基础模型（hubert_dyn8.onnx、rmvpe_q8.onnx，以及 FCPE 音高模型 fcpe_q8.onnx）搜 #RVC基础模型，音色搜 #RVC音色模型；
-   - MeanVC2：实时套装和说话人编码器搜 #MeanVC2基础模型，提取好的声纹音色搜 #MeanVC2音色模型；
-   - 文字转语音（GPT-SoVITS）：基础模型搜 #GPT-SoVITS基础模型，音色搜 #GPT-SoVITS音色模型；
-   - 音效包搜 #音效包。
+3. 去官网[资源下载页](https://micmask.taocrypt.com/resources/)用夸克 / 迅雷网盘下载，回 App 导入。下载提示里的「打开资源下载页」会按下载入口直接定位到对应资源（页面自动滚到并高亮那张卡片）：
+   - AI 变声 / 文件变声（两者共用）：基础模型（hubert_dyn8.onnx、rmvpe_q8.onnx，以及 FCPE 音高模型 fcpe_q8.onnx）在「[RVC 基础模型](https://micmask.taocrypt.com/resources/#rvc-base)」，音色在「[RVC 音色模型](https://micmask.taocrypt.com/resources/#rvc-voice)」，下好后在 **变声 → AI 变声** 点「导入模型」；
+   - MeanVC2：实时套装和说话人编码器在「[MeanVC2 基础模型](https://micmask.taocrypt.com/resources/#meanvc2-base)」，提取好的声纹音色在「[MeanVC2 音色模型](https://micmask.taocrypt.com/resources/#meanvc2-voice)」；
+   - 文字转语音（GPT-SoVITS）：「[GPT-SoVITS 基础模型](https://micmask.taocrypt.com/resources/#gptsovits-base)」和「[GPT-SoVITS 音色模型](https://micmask.taocrypt.com/resources/#gptsovits-voice)」，下好后在文字转语音页点「从手机导入」；
+   - 「[音效包](https://micmask.taocrypt.com/resources/#soundpack)」下好后在 **语音** 页点「导入音效包」。
 
 ### 开机卡住 / 无限重启，模块自动停用了
 

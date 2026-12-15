@@ -13,11 +13,12 @@ object DownloadNetHint {
     @Volatile private var cur: Session? = null
     private fun session(): Session = cur ?: Session().also { cur = it }
 
-    /** 新的一次下载开始；[t] = 本次下载的入口（决定弹窗去腾讯频道搜哪个 tag），见 TOPIC_*；正在下的文件由 [item] 记录 */
+    /** 新的一次下载开始；[t] = 本次下载的入口（决定弹窗打开资源下载页的哪个锚点，见 ResourcePage.anchors），见 TOPIC_*；正在下的文件由 [item] 记录 */
     fun begin(t: Int = TOPIC_GENERIC) { cur = Session(); pendTopic = t }
 
     /**
-     * 弹窗按下载入口给去腾讯频道「素材分享」的搜索 tag（round6 定入口；round7 按用户 12-15 新 tag 体系分基础 / 音色）：
+     * round8：弹窗按下载入口打开官网资源下载页对应锚点（ResourcePage.anchors），不再去腾讯频道搜 tag；下面是 round6 / 7 的分类（锚点沿用同一分类）。
+     * 原：弹窗按下载入口给去腾讯频道「素材分享」的搜索 tag（round6 定入口；round7 按用户 12-15 新 tag 体系分基础 / 音色）：
      * #音效包；#RVC基础模型（hubert_dyn8.onnx、rmvpe_q8.onnx、FCPE fcpe_q8.onnx）/ #RVC音色模型（AI 变声、文件变声共用）；
      * #MeanVC2基础模型（实时套装、说话人编码器）/ #MeanVC2音色模型（提取好的声纹音色）；#GPT-SoVITS基础模型 / #GPT-SoVITS音色模型。
      * [TOPIC_MODEL] / [TOPIC_FILE] / [TOPIC_TTS] 是「入口」，还不知道缺的是基础还是音色时两个 tag 都列；下载过程中由 [item] 记下正在下的文件，
@@ -55,11 +56,11 @@ object DownloadNetHint {
         if (!DownloadNetRules.isNetwork(e)) false else { fire(session(), "下载失败 ${e?.javaClass?.simpleName}"); true }
     }.getOrDefault(false)
 
-    /** round6（第 9 项）：文件变声句级模型 / TTS 模型下载失败但不是网络问题（如仓库里没有、校验失败）：弹「模型下载失败」并按入口 [t] 给去腾讯频道的说明 */
+    /** round6（第 9 项）：文件变声句级模型 / TTS 模型下载失败但不是网络问题（如仓库里没有、校验失败）：弹「模型下载失败」并按入口 [t] 给官网资源下载页的说明（round8） */
     val failMsg = androidx.compose.runtime.mutableStateOf("")
     fun modelFail(msg: String, t0: Int = TOPIC_GENERIC) = runCatching {
         val t = refine(t0, cur?.item ?: "")
-        runCatching { com.taocrypt.micmask.L.i("下载网络提示：模型下载失败（非网络，tag 类别 $t），提示去腾讯频道：$msg") }
+        runCatching { com.taocrypt.micmask.L.i("下载网络提示：模型下载失败（非网络，tag 类别 $t），提示去官网资源下载页：$msg") }
         cur?.shown = true
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             importKind.value = 0; noRepo.value = false; noOfficial.value = false; proceed = null; topic.value = t

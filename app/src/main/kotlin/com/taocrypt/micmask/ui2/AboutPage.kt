@@ -74,8 +74,8 @@ object AboutLinks {
     const val HOME = "https://github.com/Taocrypt/MicMask"
     const val RELEASES = "https://github.com/Taocrypt/MicMask/releases"
     const val ISSUES = "https://github.com/Taocrypt/MicMask/issues"
-    /** 官网（暂定主仓库 GitHub Pages，尚未建站） */
-    const val SITE = "https://micmask.taocrypt.com/"
+    /** 官网（GitHub Pages；round8：与资源下载页共用 ResourcePage.SITE） */
+    const val SITE = com.taocrypt.micmask.repo.ResourcePage.SITE
     /** 官网模块下载独立页（site/module/index.html：完整阅读免责声明 + 倒计时后才能下载） */
     const val SITE_MODULE = "${SITE}module/"
     val RELEASE_TAG get() = "$RELEASES/tag/v${BuildConfig.VERSION_NAME}"

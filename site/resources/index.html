@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MicMask 资源下载（模型 / 音效包 / Shizuku）</title>
+<meta name="description" content="MicMask 需要的外部资源网盘下载：RVC 基础模型与音色、MeanVC2 基础模型与音色、GPT-SoVITS 基础模型与音色、音效包、Shizuku 最新版。夸克网盘与迅雷网盘两组链接，下载后回 App 导入。">
+<link rel="canonical" href="https://micmask.taocrypt.com/resources/">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:title" content="MicMask 资源下载">
+<meta property="og:url" content="https://micmask.taocrypt.com/resources/">
+<meta property="og:image" content="https://micmask.taocrypt.com/og.png">
+<meta name="theme-color" content="#F3F4F6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1114" media="(prefers-color-scheme: dark)">
+<style>
+:root{--bg:#F3F4F6;--surface:#FFF;--fill:#EDEFF2;--text:#16181D;--text-2:#5A6069;--text-3:#8A9098;--divider:#E9EBEF;
+--agent:#2F6BB0;--agent-light:#E9F1F9;--success:#3E7D5C;--success-light:#EAF3EE;--amber:#B26A00;--amber-light:#FFF4E2;
+--ink:#16181D;--on-ink:#FFF;--shadow:0 1px 2px rgba(22,24,29,.04),0 8px 28px -14px rgba(22,24,29,.18);
+--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans SC","Microsoft YaHei","Segoe UI",Roboto,sans-serif;
+--mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0F1114;--surface:#1A1D22;--fill:#262A31;--text:#EEF0F3;--text-2:#A4AAB3;--text-3:#7A818B;--divider:#2A2E35;
+--agent:#7FB0E8;--agent-light:#1C2A3A;--success:#6FC39A;--success-light:#17291F;--amber:#F0B45A;--amber-light:#2C2416;--ink:#EEF0F3;--on-ink:#16181D;--shadow:0 8px 28px -14px rgba(0,0,0,.6)}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:var(--font);font-size:16px;line-height:1.65;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit;text-decoration:none}img,svg{display:block}
+.link{color:var(--agent);font-weight:500}.link:hover{text-decoration:underline;text-underline-offset:3px}
+.wrap{max-width:720px;margin:0 auto;padding:0 18px calc(28px + env(safe-area-inset-bottom))}
+.top{display:flex;align-items:center;justify-content:space-between;padding:16px 0 4px;font-size:14.5px}
+.brand{display:flex;align-items:center;gap:8px;font-weight:650}
+.top nav{display:flex;gap:6px}.top nav a{color:var(--text-2);padding:6px 12px;border-radius:999px;background:var(--surface)}
+.hero{padding:26px 0 6px}
+.kicker{display:inline-block;color:var(--agent);background:var(--agent-light);font-weight:600;font-size:13px;padding:3px 10px;border-radius:999px;margin:0 0 12px}
+h1{font-size:30px;line-height:1.25;margin:0 0 10px;letter-spacing:-.01em}
+.sub{color:var(--text-2);margin:0;font-size:15.5px}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 0}.toc a{font-size:13px;color:var(--text-2);background:var(--surface);padding:5px 11px;border-radius:999px}
+.toc a:hover{color:var(--text)}
+.list{display:grid;gap:14px;margin:22px 0 0}
+.card{position:relative;background:var(--surface);border-radius:22px;box-shadow:var(--shadow);padding:18px 20px;scroll-margin-top:16px;outline:2px solid transparent;outline-offset:2px}
+.card h2{margin:0 0 4px;font-size:18px;line-height:1.35;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card h2 .id{font-family:var(--mono);font-size:11.5px;font-weight:500;color:var(--text-3);background:var(--fill);padding:1px 7px;border-radius:6px}
+.card .desc{color:var(--text-2);font-size:14.5px;margin:0}
+.card .desc b{color:var(--text);font-weight:600}
+code{font-family:var(--mono);font-size:.86em;background:var(--fill);padding:1px 6px;border-radius:6px;overflow-wrap:anywhere;color:var(--text)}
+.grp{margin-top:14px;padding-top:12px;border-top:1px solid var(--divider)}
+.grp-h{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--text-2);margin:0 0 8px}
+.grp-h i{width:8px;height:8px;border-radius:50%;background:var(--agent)}.grp.xl .grp-h i{background:var(--success)}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.btn{flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 16px;border-radius:999px;border:0;background:var(--fill);color:var(--text);font:inherit;font-weight:600;font-size:14px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.btn.pri{background:var(--ink);color:var(--on-ink)}
+.btn svg{width:16px;height:16px}
+.btn:active{opacity:.75}
+.raw{display:none;margin:10px 0 0}
+.raw.show{display:block}
+.raw p{margin:0 0 6px;font-size:12.5px;color:var(--amber)}
+.raw textarea{width:100%;min-height:96px;resize:vertical;font:12.5px/1.5 var(--mono);color:var(--text);background:var(--fill);border:0;border-radius:12px;padding:10px 12px;-webkit-user-select:text;user-select:text}
+.tip{margin:22px 0 0;background:var(--surface);border-radius:22px;padding:16px 20px;box-shadow:var(--shadow);font-size:14px;color:var(--text-2)}
+.tip ul{margin:0;padding-left:18px}.tip li+li{margin-top:6px}
+footer{margin:36px 0 0;color:var(--text-3);font-size:13px;text-align:center}
+/* 带 #锚点 / ?r= 打开时高亮对应卡片（闪烁几秒） */
+@keyframes mmflash{0%,100%{outline-color:transparent;box-shadow:var(--shadow)}25%,75%{outline-color:var(--agent);box-shadow:0 0 0 6px var(--agent-light),var(--shadow)}50%{outline-color:transparent;box-shadow:var(--shadow)}}
+.card.hl{animation:mmflash 1.2s ease-in-out 3}
+.card.hl-end{outline-color:var(--agent)}
+@media (prefers-reduced-motion:reduce){.card.hl{animation:none;outline-color:var(--agent)}}
+/* 复制提示 */
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translate(-50%,20px);opacity:0;pointer-events:none;background:var(--ink);color:var(--on-ink);font-size:14px;font-weight:550;padding:10px 18px;border-radius:999px;transition:opacity .2s,transform .2s;z-index:60;max-width:calc(100vw - 32px);text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+/* 腾讯频道引导：普通打开 = 居中弹窗；从 App 带锚点打开 = 不遮挡的底部横幅（先完成滚动高亮再出现） */
+.mask{position:fixed;inset:0;background:rgba(15,17,20,.45);z-index:50;display:flex;align-items:center;justify-content:center;padding:18px;opacity:0;transition:opacity .2s}
+.mask.show{opacity:1}
+.dlg{position:relative;width:100%;max-width:380px;background:var(--surface);border-radius:22px;box-shadow:0 18px 50px -12px rgba(0,0,0,.35);padding:22px 20px 18px}
+.dlg h3{margin:0 0 8px;font-size:18px;padding-right:28px}
+.dlg p{margin:0;color:var(--text-2);font-size:14.5px}
+.dlg .acts{margin-top:16px}
+.dlg .x{position:absolute;top:12px;right:12px;width:32px;height:32px;border:0;border-radius:50%;background:var(--fill);color:var(--text-2);font-size:18px;line-height:1;cursor:pointer}
+.mask.bar{inset:auto 0 0 0;background:transparent;padding:0 12px calc(12px + env(safe-area-inset-bottom));align-items:flex-end;pointer-events:none}
+.mask.bar .dlg{max-width:560px;margin:0 auto;pointer-events:auto;padding:14px 16px 12px;border-radius:18px;transform:translateY(16px);transition:transform .25s}
+.mask.bar.show .dlg{transform:none}
+.mask.bar .dlg h3{font-size:15.5px;margin-bottom:4px}
+.mask.bar .dlg p{font-size:13.5px}
+.mask.bar .dlg .acts{margin-top:10px}
+@media (max-width:420px){h1{font-size:26px}.card{padding:16px}.btn{padding:0 12px;font-size:13.5px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/"><img src="/icon.png" alt="" width="24" height="24">MicMask</a>
+    <nav><a href="/" id="back" data-i18n="x.back">← 返回官网</a><a href="#" id="lang" data-i18n="x.lang">English</a></nav>
+  </header>
+  <div class="hero">
+    <p class="kicker" data-i18n="r.k">资源下载</p>
+    <h1 data-i18n="r.h">MicMask 资源下载</h1>
+    <p class="sub" data-i18n="r.sub">App 在线下载慢或失败时，可以在这里用网盘下载模型、音效包和 Shizuku，下好后回 App 导入。每项都有夸克网盘和迅雷网盘两组：点「打开」直接跳转，或复制链接 / 口令后到对应 App 里打开。</p>
+    <nav class="toc" id="toc" aria-label="resources"></nav>
+  </div>
+  <div class="list" id="list"></div>
+  <div class="tip">
+    <ul>
+      <li data-i18n="r.t1">夸克：点「复制整段口令」后打开「夸克 App」会自动识别；迅雷：点「复制整条」后打开「手机迅雷 App」。</li>
+      <li data-i18n="r.t2">网盘里的文件名不要改；浏览器重复下载加上的「(1)」「-1」等后缀 App 能自动认回来。</li>
+      <li data-i18n="r.t3">导入位置和步骤详见<a class="link" href="/manual/">使用手册</a>。请只使用你本人的声音或已获得授权的模型。</li>
+    </ul>
+  </div>
+  <footer>© 2026 MicMask · GPL-3.0</footer>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+(function () {
+  /* 网盘原文（逐字，来自作者提供的分享文本，由 work/r8/gen_resources.py 生成，不要手改口令字符） */
+  var RES = [
+ {
+  "id": "rvc-base",
+  "key": "RVC基础模型",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「RVC基础模型」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n亝五七诶七并低另枫气乡忛\n/~36383d0gYL~:/\n链接：https://pan.quark.cn/s/984787df520b",
+   "url": "https://pan.quark.cn/s/984787df520b"
+  },
+  "xunlei": {
+   "text": "RVC基础模型链接：https://pan.xunlei.com/s/VP8saeOCskizBrkQSzCBRCChA1?pwd=2rid# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8saeOCskizBrkQSzCBRCChA1?pwd=2rid"
+  }
+ },
+ {
+  "id": "rvc-voice",
+  "key": "RVC音色模型",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「RVC音色模型」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n祄闭词一咧并低另给木次汢\n/~83bd3d0g6j~:/\n链接：https://pan.quark.cn/s/016944b6ca46",
+   "url": "https://pan.quark.cn/s/016944b6ca46"
+  },
+  "xunlei": {
+   "text": "RVC音色模型链接：https://pan.xunlei.com/s/VP8saftg1ckOInfqKxmtwZWDA1?pwd=vq64# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8saftg1ckOInfqKxmtwZWDA1?pwd=vq64"
+  }
+ },
+ {
+  "id": "meanvc2-base",
+  "key": "MeanVC2基础模型",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「MeanVC2基础模型」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n亝另咧枫及并低另哈让五忛\n/~e7943d0hgt~:/\n链接：https://pan.quark.cn/s/d4162d381567",
+   "url": "https://pan.quark.cn/s/d4162d381567"
+  },
+  "xunlei": {
+   "text": "MeanVC2基础模型链接：https://pan.xunlei.com/s/VP8saamrb9YpZMIypVI5WwmKA1?pwd=ifja# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8saamrb9YpZMIypVI5WwmKA1?pwd=ifja"
+  }
+ },
+ {
+  "id": "meanvc2-voice",
+  "key": "MeanVC2音色模型",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「MeanVC2音色模型」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n亝诶诶诶闭并低另给为普忛\n/~cb163d0g77~:/\n链接：https://pan.quark.cn/s/8d5a520513c2",
+   "url": "https://pan.quark.cn/s/8d5a520513c2"
+  },
+  "xunlei": {
+   "text": "MeanVC2音色模型链接：https://pan.xunlei.com/s/VP8sacTlMkI9gmJ3VmTXCxIjA1?pwd=n645# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8sacTlMkI9gmJ3VmTXCxIjA1?pwd=n645"
+  }
+ },
+ {
+  "id": "gptsovits-base",
+  "key": "GPT-SoVITS基础模型",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「GPT-SoVITS基础模型」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n亝三词并枫并低另给咧娃忛\n/~7cb23d0hB7~:/\n链接：https://pan.quark.cn/s/e9fa2a457036",
+   "url": "https://pan.quark.cn/s/e9fa2a457036"
+  },
+  "xunlei": {
+   "text": "GPT-SoVITS基础模型链接：https://pan.xunlei.com/s/VP8saMuphGgq2Y845zuIxW8QA1?pwd=yrez# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8saMuphGgq2Y845zuIxW8QA1?pwd=yrez"
+  }
+ },
+ {
+  "id": "gptsovits-voice",
+  "key": "GPT-SoVITS音色模型",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「GPT-SoVITS音色模型」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n祄词二及词并低另给给一汢\n/~d03a3d0gLw~:/\n链接：https://pan.quark.cn/s/dec015ae817a",
+   "url": "https://pan.quark.cn/s/dec015ae817a"
+  },
+  "xunlei": {
+   "text": "GPT-SoVITS音色模型链接：https://pan.xunlei.com/s/VP8saOYJKCd-YbGejnLjJ5LkA1?pwd=qkze# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8saOYJKCd-YbGejnLjJ5LkA1?pwd=qkze"
+  }
+ },
+ {
+  "id": "soundpack",
+  "key": "音效包",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「音效包」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n亝森诶低七并低另哈轶气忛\n/~55ae3d0hHv~:/\n链接：https://pan.quark.cn/s/cb43b5a0599a",
+   "url": "https://pan.quark.cn/s/cb43b5a0599a"
+  },
+  "xunlei": {
+   "text": "音效包链接：https://pan.xunlei.com/s/VP8sbUrupv74tSm1MtZTxJwhA1?pwd=4785# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8sbUrupv74tSm1MtZTxJwhA1?pwd=4785"
+  }
+ },
+ {
+  "id": "shizuku",
+  "key": "Shizuku 最新版",
+  "quark": {
+   "text": "我用夸克网盘给你分享了「Shizuku 最新版」，点击链接或复制整段内容，打开「夸克APP」即可获取。\n亝一二并闭并低另哈让品忛\n/~df243d0giU~:/\n链接：https://pan.quark.cn/s/06a912972413",
+   "url": "https://pan.quark.cn/s/06a912972413"
+  },
+  "xunlei": {
+   "text": "Shizuku 最新版链接：https://pan.xunlei.com/s/VP8sah6Zzo0FUT9nK4mg7BBzA1?pwd=x85t# 复制这段内容后打开「手机迅雷 App」即可获取。无需下载在线查看，视频原画享倍速播放",
+   "url": "https://pan.xunlei.com/s/VP8sah6Zzo0FUT9nK4mg7BBzA1?pwd=x85t"
+  }
+ }
+];
+  /* 官方腾讯频道 MicMask001：与 App 内 QqLinks.CHANNEL_WEB 相同 */
+  var CHANNEL = "https://pd.qq.com/qqweb/qunpro/share?_wv=3&_wwv=128&appChannel=share&attaContentID=52e2f61d5f1b4354a3fc33b79c39a447&biz=ka&businessType=9&from=246610&inviteCode=2ShAXwM1bvp&mainSourceId=share&subSourceId=others";
+  var D = {
+    zh: {
+      "x.title": "MicMask 资源下载（模型 / 音效包 / Shizuku）", "x.back": "← 返回官网", "x.lang": "English",
+      "r.k": "资源下载", "r.h": "MicMask 资源下载",
+      "r.sub": "App 在线下载慢或失败时，可以在这里用网盘下载模型、音效包和 Shizuku，下好后回 App 导入。每项都有夸克网盘和迅雷网盘两组：点「打开」直接跳转，或复制链接 / 口令后到对应 App 里打开。",
+      "r.t1": "夸克：点「复制整段口令」后打开「夸克 App」会自动识别；迅雷：点「复制整条」后打开「手机迅雷 App」。",
+      "r.t2": "网盘里的文件名不要改；浏览器重复下载加上的「(1)」「-1」等后缀 App 能自动认回来。",
+      "r.t3": "导入位置和步骤详见<a class=\"link\" href=\"/manual/\">使用手册</a>。请只使用你本人的声音或已获得授权的模型。",
+      "g.quark": "夸克网盘", "g.xunlei": "迅雷网盘", "b.open": "打开", "b.link": "复制链接", "b.qcode": "复制整段口令", "b.xcode": "复制整条",
+      "c.okLink": "链接已复制", "c.okCode": "口令已复制，打开对应网盘 App 即可", "c.fail": "浏览器不允许自动复制，已选中下方文字，请长按复制",
+      "c.manual": "自动复制失败：已选中下面的文字，长按选择「复制」。",
+      "n.rvc-base": "RVC 基础模型", "n.rvc-voice": "RVC 音色模型", "n.meanvc2-base": "MeanVC2 基础模型", "n.meanvc2-voice": "MeanVC2 音色模型",
+      "n.gptsovits-base": "GPT-SoVITS 基础模型", "n.gptsovits-voice": "GPT-SoVITS 音色模型", "n.soundpack": "音效包", "n.shizuku": "Shizuku 最新版",
+      "d.rvc-base": "AI 变声和文件变声共用的基础模型，内含 <code>hubert_dyn8.onnx</code>（HuBERT）、<code>rmvpe_q8.onnx</code>（RMVPE）、<code>fcpe_q8.onnx</code>（FCPE 音高模型）。下载后在 App <b>「变声 → AI 变声」点「导入模型」</b>，选中这几个文件导入。",
+      "d.rvc-voice": "现成的 RVC 音色模型（AI 变声、文件变声共用），还要配合「RVC 基础模型」使用。下载后在 App <b>「变声 → AI 变声」点「导入模型」</b>导入（zip / .onnx / .pth + .index 都可以）。",
+      "d.meanvc2-base": "声纹变声（MeanVC2）要用的基础模型，内含 <b>MeanVC2 实时套装</b>（声纹音色实时变声与试听）和<b>说话人编码器</b>（提取音色用，CC BY-SA 3.0）。下载后在 App <b>「变声 → AI 变声」点「导入模型」</b>导入，或在 MeanVC2 下载失败的提示里点「手动导入」。",
+      "d.meanvc2-voice": "提取好的 MeanVC2 声纹音色，需要先有「MeanVC2 基础模型」里的实时套装。下载后在 App <b>「变声 → AI 变声」点「导入模型」</b>导入。",
+      "d.gptsovits-base": "文字转语音（GPT-SoVITS）的合成模型。下载后在 App <b>「更多 → 文字转语音」点「从手机导入」</b>导入。",
+      "d.gptsovits-voice": "文字转语音（GPT-SoVITS）的参考音色（语气），需要先有「GPT-SoVITS 基础模型」。下载后在 App <b>「更多 → 文字转语音」点「从手机导入」</b>导入。",
+      "d.soundpack": "音效包素材（<code>.mim3</code>）。下载后在 App 底栏<b>「语音」点「导入音效包」</b>，或在文件管理器里把 .mim3 分享到「导入到 MicMask」。",
+      "d.shizuku": "Shizuku 安装包（APK）。MicMask 的 Shizuku 模式（推荐）需要它：下载后安装，再按<a class=\"link\" href=\"/manual/#shizuku-模式推荐\">使用手册「Shizuku 模式」</a>启动并授权。",
+      "q.t": "加入 MicMask 腾讯频道", "q.p": "在频道里交流使用心得、反馈问题，第一时间获取更新和新资源。频道号 MicMask001。",
+      "q.join": "加入频道", "q.later": "稍后再说", "q.close": "关闭"
+    },
+    en: {
+      "x.title": "MicMask downloads (models / sound packs / Shizuku)", "x.back": "← Back to website", "x.lang": "中文",
+      "r.k": "Downloads", "r.h": "MicMask downloads",
+      "r.sub": "If in-app downloads are slow or fail, get the models, sound packs and Shizuku here from a cloud drive, then import them back in the app. Each item has a Quark Drive and a Xunlei (Thunder) Drive option: tap “Open” to jump there, or copy the link / share code and open it in that drive’s app.",
+      "r.t1": "Quark: tap “Copy share text”, then open the Quark app and it will detect it. Xunlei: tap “Copy full line”, then open the Xunlei (Thunder) app.",
+      "r.t2": "Don’t rename the files. Suffixes like “(1)” or “-1” added by repeated browser downloads are recognized automatically.",
+      "r.t3": "See the <a class=\"link\" href=\"/manual/\">manual</a> for where and how to import. Only use your own voice or models you are authorized to use.",
+      "g.quark": "Quark Drive", "g.xunlei": "Xunlei Drive", "b.open": "Open", "b.link": "Copy link", "b.qcode": "Copy share text", "b.xcode": "Copy full line",
+      "c.okLink": "Link copied", "c.okCode": "Copied. Now open the drive app", "c.fail": "Your browser blocked copying. The text below is selected; long-press to copy",
+      "c.manual": "Couldn’t copy automatically. The text below is selected; long-press and choose “Copy”.",
+      "n.rvc-base": "RVC base models", "n.rvc-voice": "RVC voice models", "n.meanvc2-base": "MeanVC2 base models", "n.meanvc2-voice": "MeanVC2 voices",
+      "n.gptsovits-base": "GPT-SoVITS base models", "n.gptsovits-voice": "GPT-SoVITS voices", "n.soundpack": "Sound packs", "n.shizuku": "Shizuku (latest)",
+      "d.rvc-base": "Base models shared by AI Voice and File Conversion: <code>hubert_dyn8.onnx</code> (HuBERT), <code>rmvpe_q8.onnx</code> (RMVPE) and <code>fcpe_q8.onnx</code> (FCPE pitch model). After downloading, go to <b>Voice → AI Voice → Import model</b> in the app and select these files.",
+      "d.rvc-voice": "Ready-made RVC voice models (shared by AI Voice and File Conversion); they also need the RVC base models. Import them via <b>Voice → AI Voice → Import model</b> (zip / .onnx / .pth + .index all work).",
+      "d.meanvc2-base": "Base models for voiceprint conversion (MeanVC2): the <b>MeanVC2 real-time pack</b> (real-time conversion and preview with voiceprint voices) and the <b>speaker encoder</b> (for extracting voices, CC BY-SA 3.0). Import via <b>Voice → AI Voice → Import model</b>, or tap “Import manually” in the MeanVC2 download-failed prompt.",
+      "d.meanvc2-voice": "Extracted MeanVC2 voiceprint voices; they need the real-time pack from the MeanVC2 base models. Import via <b>Voice → AI Voice → Import model</b>.",
+      "d.gptsovits-base": "Synthesis models for text-to-speech (GPT-SoVITS). Import via <b>More → Text to Speech → Import from phone</b>.",
+      "d.gptsovits-voice": "Reference voices (tones) for text-to-speech (GPT-SoVITS); they need the GPT-SoVITS base models. Import via <b>More → Text to Speech → Import from phone</b>.",
+      "d.soundpack": "Sound pack files (<code>.mim3</code>). Import via the <b>Voice tab → Import sound pack</b>, or share the .mim3 file to “Import to MicMask”.",
+      "d.shizuku": "Shizuku installer (APK). MicMask’s Shizuku mode (recommended) needs it: install it, then start and authorize it as described in the <a class=\"link\" href=\"/manual/#shizuku-模式推荐\">manual (Shizuku mode)</a>.",
+      "q.t": "Join the MicMask QQ Channel", "q.p": "Share tips, report problems, and get updates and new resources first. Channel ID: MicMask001.",
+      "q.join": "Join channel", "q.later": "Not now", "q.close": "Close"
+    }
+  };
+  /* 语言：?lang=en|zh 优先，其次官网记住的选择，再看是否从 /en 过来（与 /module/ 页相同） */
+  var q = (location.search.match(/[?&]lang=(en|zh)/i) || [])[1], saved = null;
+  try { saved = localStorage.getItem("micmask-lang"); } catch (e) {}
+  var lang = q ? q.toLowerCase() : saved === "en" || /\/en(\.html)?([?#]|$)/.test(document.referrer || "") ? "en" : "zh";
+  function T(k) { return (D[lang] || D.zh)[k] || D.zh[k] || k; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  var ICON_OPEN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
+  function grp(r, kind) {
+    var g = r[kind], xl = kind === "xunlei";
+    return '<div class="grp' + (xl ? " xl" : "") + '"><p class="grp-h"><i></i><span data-i18n="g.' + kind + '"></span></p><div class="acts">' +
+      '<a class="btn pri" href="' + esc(g.url) + '" target="_blank" rel="noopener">' + ICON_OPEN + '<span data-i18n="b.open"></span></a>' +
+      '<button type="button" class="btn" data-copy="url" data-r="' + r.id + '" data-k="' + kind + '" data-i18n="b.link"></button>' +
+      '<button type="button" class="btn" data-copy="text" data-r="' + r.id + '" data-k="' + kind + '" data-i18n="' + (xl ? "b.xcode" : "b.qcode") + '"></button>' +
+      '</div><div class="raw" id="raw-' + r.id + '-' + kind + '"><p data-i18n="c.manual"></p><textarea readonly rows="4"></textarea></div></div>';
+  }
+  var list = document.getElementById("list"), toc = document.getElementById("toc"), byId = {};
+  RES.forEach(function (r) {
+    byId[r.id] = r;
+    var c = document.createElement("section");
+    c.className = "card"; c.id = r.id;
+    c.innerHTML = '<h2><span data-i18n="n.' + r.id + '"></span><span class="id">#' + r.id + '</span></h2><p class="desc" data-i18n="d.' + r.id + '"></p>' + grp(r, "quark") + grp(r, "xunlei");
+    list.appendChild(c);
+    var a = document.createElement("a"); a.href = "#" + r.id; a.setAttribute("data-i18n", "n." + r.id); toc.appendChild(a);
+  });
+  function apply() {
+    document.documentElement.lang = lang === "en" ? "en" : "zh-CN";
+    document.title = T("x.title");
+    Array.prototype.forEach.call(document.querySelectorAll("[data-i18n]"), function (el) { el.innerHTML = T(el.getAttribute("data-i18n")); });
+    document.getElementById("back").href = lang === "en" ? "/en" : "/";
+  }
+  document.getElementById("lang").addEventListener("click", function (e) {
+    e.preventDefault(); lang = lang === "en" ? "zh" : "en";
+    try { localStorage.setItem("micmask-lang", lang); } catch (x) {}
+    try { history.replaceState(null, "", location.pathname + (lang === "en" ? "?lang=en" : "") + location.hash); } catch (x) {}
+    apply();
+  });
+
+  /* 复制：优先 Clipboard API（需要安全上下文），不行用隐藏 textarea + execCommand，再不行就展开原文并选中让用户长按复制 */
+  var toastEl = document.getElementById("toast"), toastT = 0;
+  function toast(m) { toastEl.textContent = m; toastEl.className = "toast show"; clearTimeout(toastT); toastT = setTimeout(function () { toastEl.className = "toast"; }, 2200); }
+  function legacyCopy(text) {
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px";
+    document.body.appendChild(ta);
+    var ok = false;
+    try {
+      ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
+      ok = document.execCommand("copy");
+    } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  function manual(box, text) {
+    var t = box.querySelector("textarea"); t.value = text; box.className = "raw show";
+    try { t.focus(); t.select(); t.setSelectionRange(0, text.length); } catch (e) {}
+    toast(T("c.fail"));
+  }
+  function copy(text, okMsg, box) {
+    function fallback() { if (legacyCopy(text)) toast(okMsg); else manual(box, text); }
+    if (navigator.clipboard && window.isSecureContext !== false && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { toast(okMsg); }, fallback);
+    } else fallback();
+  }
+  list.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("[data-copy]");
+    if (!b) return;
+    var r = byId[b.getAttribute("data-r")], k = b.getAttribute("data-k"), what = b.getAttribute("data-copy");
+    if (!r || !r[k]) return;
+    copy(r[k][what], T(what === "url" ? "c.okLink" : "c.okCode"), document.getElementById("raw-" + r.id + "-" + k));
+  });
+
+  /* 定位：#rvc-base 或 ?r=rvc-base → 滚到卡片并闪烁高亮几秒；不存在就什么都不做 */
+  function target() {
+    var h = decodeURIComponent((location.hash || "").replace(/^#/, ""));
+    if (h && byId[h]) return h;
+    var m = location.search.match(/[?&]r=([^&#]+)/);
+    var r = m ? decodeURIComponent(m[1]).toLowerCase() : "";
+    return byId[r] ? r : "";
+  }
+  var hlT = 0;
+  function focusCard(id, cb) {
+    var el = document.getElementById(id);
+    if (!el) { if (cb) cb(); return; }
+    var smooth = !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    try { el.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "center" }); } catch (e) { el.scrollIntoView(); }
+    Array.prototype.forEach.call(document.querySelectorAll(".card.hl,.card.hl-end"), function (c) { c.classList.remove("hl", "hl-end"); });
+    void el.offsetWidth;
+    el.classList.add("hl");
+    clearTimeout(hlT);
+    hlT = setTimeout(function () { el.classList.remove("hl"); el.classList.add("hl-end"); setTimeout(function () { el.classList.remove("hl-end"); }, 1500); if (cb) cb(); }, 3600);
+  }
+  window.addEventListener("hashchange", function () { var t = target(); if (t) focusCard(t); });
+
+  /* 腾讯频道引导（用户 12-15 15:46 规则）：点了「加入频道」→ 永久不再弹（localStorage 记 joined）；
+     没点就关闭（稍后再说 / 遮罩 / ESC / 关闭钮）→ 24 小时内不再弹（记关闭时间）；存储不可用时只在本次会话内不再弹 */
+  var KEY = "micmask-res-qq", DAY = 24 * 3600 * 1000, sessionOff = false;
+  function suppressed() {
+    if (sessionOff) return true;
+    try {
+      var v = localStorage.getItem(KEY);
+      if (v === "joined") return true;
+      if (v && Date.now() - (+v) < DAY) return true;
+    } catch (e) {}
+    try { if (sessionStorage.getItem(KEY)) return true; } catch (e) {}
+    return false;
+  }
+  function remember(joined) {
+    sessionOff = true;
+    try { localStorage.setItem(KEY, joined ? "joined" : String(Date.now())); } catch (e) { try { sessionStorage.setItem(KEY, "1"); } catch (x) {} }
+  }
+  function openChannel() {
+    var href = CHANNEL;
+    if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) { window.open(href, "_blank", "noopener"); return; }
+    /* 手机上先唤起 QQ（与 App 内 QqLinks.forward / 官网首页同一格式），1.6 s 内页面没切走就打开网页 */
+    var s = "mqqapi://forward/url?" + encodeURIComponent("src_type=web&version=1&url_prefix=" + btoa(href) + "&t=" + Date.now()) + "&plg_auth=1";
+    var left = false, onHide = function () { if (document.hidden) left = true; };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onHide);
+    location.href = s;
+    setTimeout(function () {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onHide);
+      if (!left && !document.hidden) location.href = href;
+    }, 1600);
+  }
+  function showInvite(asBar) {
+    if (suppressed() || document.getElementById("qq-invite")) return;
+    var m = document.createElement("div");
+    m.className = "mask" + (asBar ? " bar" : ""); m.id = "qq-invite";
+    m.innerHTML = '<div class="dlg" role="dialog" aria-modal="' + (asBar ? "false" : "true") + '" aria-labelledby="qq-t">' +
+      '<button type="button" class="x" data-x aria-label="' + esc(T("q.close")) + '">×</button>' +
+      '<h3 id="qq-t">' + T("q.t") + '</h3><p>' + T("q.p") + '</p>' +
+      '<div class="acts"><button type="button" class="btn pri" data-join>' + T("q.join") + '</button><button type="button" class="btn" data-x>' + T("q.later") + '</button></div></div>';
+    document.body.appendChild(m);
+    function close(joined) { remember(!!joined); document.removeEventListener("keydown", onKey); m.classList.remove("show"); setTimeout(function () { if (m.parentNode) m.parentNode.removeChild(m); }, 220); }
+    function onKey(e) { if (e.key === "Escape" || e.key === "Esc") close(false); }
+    m.addEventListener("click", function (e) {
+      if (e.target === m || (e.target.closest && e.target.closest("[data-x]"))) close(false);
+      else if (e.target.closest && e.target.closest("[data-join]")) { close(true); openChannel(); }
+    });
+    document.addEventListener("keydown", onKey);
+    requestAnimationFrame(function () { m.classList.add("show"); });
+    if (!asBar) { var j = m.querySelector("[data-join]"); try { j.focus({ preventScroll: true }); } catch (e) {} }
+  }
+
+  apply();
+  var t0 = target();
+  /* 从 App 带锚点打开：先滚动 + 高亮（约 3.6 s），结束后 1.2 s 再以底部横幅出现，不遮挡卡片；普通打开：1 s 后居中弹窗 */
+  if (t0) setTimeout(function () { focusCard(t0, function () { setTimeout(function () { showInvite(true); }, 1200); }); }, 80);
+  else setTimeout(function () { showInvite(false); }, 1000);
+})();
+</script>
+</body>
+</html>

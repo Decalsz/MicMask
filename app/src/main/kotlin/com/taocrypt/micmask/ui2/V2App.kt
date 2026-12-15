@@ -346,10 +346,10 @@ fun V2App(vm: MainViewModel) {
         if (st.baseMissDialog && !st.importing) {
             WindowDialog(show = true, title = tr("还缺基础模型"), onDismissRequest = { vm.dismissBaseDialog() }) {
                 Text(tr("自己导入的音色也要用到基础模型（HuBERT 和 RMVPE），这台手机上还没有。\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。"), fontSize = 14.sp)
-                // round6：也可以去腾讯频道下载基础模型后导入（round7：tag 改 #RVC基础模型）
-                Text(tr("也可以去腾讯频道「素材分享」板块，搜 #RVC基础模型 下载两个基础模型（HuBERT 和 RMVPE），回 App 导入。"), fontSize = 13.sp,
+                // round6：也可以手动下载基础模型后导入（round8：改为官网资源下载页 #rvc-base，自动滚动高亮）
+                Text(tr("也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后回 App 用「导入模型」导入。"), fontSize = 13.sp,
                     modifier = Modifier.padding(top = 8.dp))
-                top.yukonga.miuix.kmp.basic.TextButton(tr("去腾讯频道"), onClick = { openQqChannel(ctx) }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                ResourcePageButtons(listOf(com.taocrypt.micmask.repo.ResourcePage.RVC_BASE), top = 12.dp)
                 top.yukonga.miuix.kmp.basic.TextButton(tr("知道了"), onClick = { vm.dismissBaseDialog() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
             }

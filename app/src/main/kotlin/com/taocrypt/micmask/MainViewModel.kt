@@ -1935,16 +1935,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     /**
-     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置 / 去腾讯频道；MeanVC2 / 编码器另给「手动导入」）。
+     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置 / 打开官网资源下载页（round8）；MeanVC2 / 编码器另给「手动导入」）。
      * round6：启用了仓库但里面没有官方仓库（判定与「添加仓库」时同一套 OfficialRepo.isOfficial，见 RepoGate.check）→ 仓库汇总里可能没有基础模型 /
      * MeanVC2 文件，先弹「没有启用官方模型仓库」提示；用户点「仍然下载」后本进程不再拦，并重新执行 [retry]。
-     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里去腾讯频道搜的 tag，kind 非 0 时为 #MeanVC2基础模型）。返回 true = 已拦下
+     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里资源下载页的锚点，见 ResourcePage.anchors；kind 非 0 时为 meanvc2-base）。返回 true = 已拦下
      */
     private fun noRepoBlock(what: String, kind: Int = 0, topic: Int = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_GENERIC, retry: () -> Unit = {}): Boolean {
         val st = com.taocrypt.micmask.repo.RepoGate.check(mvxRepos())
         if (!com.taocrypt.micmask.repo.RepoGate.blocks(st, noOfficialAck)) return false
         if (st == com.taocrypt.micmask.repo.RepoGate.State.NONE) {
-            L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置 / 腾讯频道" + if (kind != 0) "或手动导入" else "")
+            L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置 / 官网资源下载页" + if (kind != 0) "或手动导入" else "")
             com.taocrypt.micmask.repo.DownloadNetHint.noRepo(kind, topic)
         } else {
             L.w("$what：已启用 ${mvxRepos().size} 个仓库但都不是官方仓库（地址不含 Taocrypt/MicMask），可能缺基础模型 / MeanVC2 文件，先提示")
