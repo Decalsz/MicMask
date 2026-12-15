@@ -130,7 +130,7 @@ Grouped by function, most important first within each group (same as "About → 
 - [MeanVC2-ONNX](https://github.com/kiarina/meanvc2_onnx): ONNX export of MeanVC2 (kiarina, Apache-2.0); MicMask's MeanVC2 streaming inference and voiceprint extraction are ported line by line from its meanvc2_onnx
 - [Vocos](https://github.com/gemelo-ai/vocos): vocoder used by MeanVC2 (Copyright (c) 2023 Charactr Inc., MIT)
 - [WavLM](https://github.com/microsoft/unilm/tree/master/wavlm): WavLM-Large speech representation model used by the speaker encoder (Copyright (c) Microsoft Corporation, MIT)
-- [Speaker encoder (UniSpeech)](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification): WavLM-Large + ECAPA-TDNN speaker verification model used to extract voice models (Microsoft, CC BY-SA 3.0; exported to ONNX and int8-quantized by kiarina), downloaded on demand, not shipped in the APK
+- [Speaker encoder (UniSpeech)](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification): WavLM-Large + ECAPA-TDNN speaker verification model used to extract voices (Microsoft, CC BY-SA 3.0; exported to ONNX and int8-quantized by kiarina), downloaded on demand, not shipped in the APK
 
 **Text to speech**
 - [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS): text to speech

@@ -96,7 +96,7 @@ import kotlin.math.abs
 
 /**
  * 快捷录音（feat/meanvc2 P3）：可拖动的系统悬浮窗（开始 / 停止 / 计时 / 完成 / 关闭），录完把 WAV 交回调用方。
- * 可复用：提取音色模型、音效包「添加音效」、本地音频「导入」都用它，[QuickRec.target] 区分调用方，结果经 [QuickRec.result] 交给 MainViewModel。
+ * 可复用：提取音色、音效包「添加音效」、本地音频「导入」都用它，[QuickRec.target] 区分调用方，结果经 [QuickRec.result] 交给 MainViewModel。
  *
  * 录音源：
  *  - 麦克风：App 进程 AudioRecord（MIC），48 kHz 单声道 16 bit；

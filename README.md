@@ -128,7 +128,7 @@ MicMask **不附带任何音色模型**。在「设置 → 模型仓库」填写
 - [MeanVC2-ONNX](https://github.com/kiarina/meanvc2_onnx)：MeanVC2 的 ONNX 导出（kiarina，Apache-2.0）；MicMask 的 MeanVC2 流式推理与声纹提取逐行移植自其 meanvc2_onnx
 - [Vocos](https://github.com/gemelo-ai/vocos)：MeanVC2 使用的声码器（Copyright (c) 2023 Charactr Inc.，MIT）
 - [WavLM](https://github.com/microsoft/unilm/tree/master/wavlm)：说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）
-- [说话人编码器（UniSpeech）](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification)：提取音色模型用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发
+- [说话人编码器（UniSpeech）](https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification)：提取音色用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需下载，不随 APK 分发
 
 **文字转语音**
 - [GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS)：文本转语音

@@ -1903,13 +1903,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun mvxDeleteEncoder() {
-        if (mvxBusy()) { toast(tr("正在提取音色模型，完成后再删")); return }
+        if (mvxBusy()) { toast(tr("正在提取音色，完成后再删")); return }
         val mb = MeanVc2Store.speakerSizeMb(ctx)
         MeanVc2Store.deleteSpeaker(ctx)
         L.i("提取声纹：已删除说话人编码器（${mb}MB）")
         toast(tr("已删除说话人编码器（{0} MB）", mb))
     }
-    // ---- MeanVC2 实时套装（fbank/asr/gtm/dit/vocos）的下载与删除：原在「设置 → 实验：MeanVC2 测速」，测速删除后挪到「提取音色模型」页底部
+    // ---- MeanVC2 实时套装（fbank/asr/gtm/dit/vocos）的下载与删除：原在「设置 → 实验：MeanVC2 测速」，测速删除后挪到「提取音色」页底部
     fun mv2ModelReady() = MeanVc2Store.ready(ctx)
     fun mv2ModelBytes() = MeanVc2Store.sizeBytes(ctx)
     /** 从已启用仓库下载实时套装（已下好则不动）；进度显示在提取页的步骤行，可取消（已下好的分片保留，下次续传） */
@@ -1935,7 +1935,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     /**
-     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置 / 打开官网资源下载页（round8）；MeanVC2 / 编码器另给「手动导入」）。
+     * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置 / 打开官网资源下载页（round8）；round9 起不再给「手动导入」按钮）。
      * round6：启用了仓库但里面没有官方仓库（判定与「添加仓库」时同一套 OfficialRepo.isOfficial，见 RepoGate.check）→ 仓库汇总里可能没有基础模型 /
      * MeanVC2 文件，先弹「没有启用官方模型仓库」提示；用户点「仍然下载」后本进程不再拦，并重新执行 [retry]。
      * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里资源下载页的锚点，见 ResourcePage.anchors；kind 非 0 时为 meanvc2-base）。返回 true = 已拦下
@@ -1944,7 +1944,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val st = com.taocrypt.micmask.repo.RepoGate.check(mvxRepos())
         if (!com.taocrypt.micmask.repo.RepoGate.blocks(st, noOfficialAck)) return false
         if (st == com.taocrypt.micmask.repo.RepoGate.State.NONE) {
-            L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置 / 官网资源下载页" + if (kind != 0) "或手动导入" else "")
+            L.w("$what：没有启用的模型仓库，不下载，提示去模型仓库设置 / 官网资源下载页")
             com.taocrypt.micmask.repo.DownloadNetHint.noRepo(kind, topic)
         } else {
             L.w("$what：已启用 ${mvxRepos().size} 个仓库但都不是官方仓库（地址不含 Taocrypt/MicMask），可能缺基础模型 / MeanVC2 文件，先提示")
@@ -1981,14 +1981,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val parts = ArrayList<String>()
         val streamOk = b.ok.count { it != Mv2Import.SPEAKER.name }
         if (streamOk > 0) parts += if (miss.isEmpty()) tr("MeanVC2 模型已导入，可以用了") else tr("MeanVC2 模型已导入 {0} 个，还缺 {1}", streamOk, miss.joinToString("、"))
-        if (Mv2Import.SPEAKER.name in b.ok) parts += tr("说话人编码器已导入，可以提取音色模型了")
-        if (b.spkNoConsent) parts += tr("说话人编码器没有导入：请先在「提取音色模型」页同意许可说明后再导入")
+        if (Mv2Import.SPEAKER.name in b.ok) parts += tr("说话人编码器已导入，可以提取音色了")
+        if (b.spkNoConsent) parts += tr("说话人编码器没有导入：请先在「提取音色」页同意许可说明后再导入")
         if (b.errs.isNotEmpty()) parts += tr("未导入：{0}", b.errs.joinToString("；"))
         L.i("MeanVC2 手动导入：通过 ${b.ok.joinToString().ifEmpty { "无" }}；失败 ${b.errs.size} 个；实时套装还缺 ${miss.joinToString().ifEmpty { "无" }}")
         return parts.joinToString("；")
     }
 
-    /** 「提取音色模型」页 / 下载失败提示里的「手动导入」：选文件或 zip（可多选） */
+    /** 「提取音色」页 / 下载失败提示里的「手动导入」：选文件或 zip（可多选） */
     fun mv2ImportFiles(uris: List<Uri>) {
         if (uris.isEmpty()) return
         if (mvxLive()) { toast(tr("正在实时变声，请先停止变声再导入")); return }
@@ -2035,7 +2035,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun mvxCancelJob() { mvxCancel = true; mvxStopRec = true }
     /** 能不能开始提取；不能时返回原因（给用户看） */
     private fun mvxBlocked(): String? = when {
-        mvxLive() -> tr("正在实时变声，请先停止变声再提取音色模型")
+        mvxLive() -> tr("正在实时变声，请先停止变声再提取音色")
         mvxBusy() -> tr("正在处理，请稍候")
         !mvxEncoderReady() -> tr("还没下载说话人编码器")
         else -> null
@@ -2087,21 +2087,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val wav = if (tr0.wav.size > MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) tr0.wav.copyOf(MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) else tr0.wav
-        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取音色模型"))
+        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取音色"))
         val f = MeanVc2Store.speakerFile(ctx) ?: throw IllegalStateException(tr("还没下载说话人编码器"))
         mvxStage.value = tr("加载说话人编码器…")
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
         val emb = MeanVc2Speaker.load(f, threads).use { enc ->
             L.i("提取声纹：编码器已加载 ${enc.loadMs}ms（线程 $threads）")
             if (mvxCancel) throw java.util.concurrent.CancellationException()
-            mvxStage.value = tr("正在提取音色模型…")
+            mvxStage.value = tr("正在提取音色…")
             val t0 = System.nanoTime()
             enc.embed(wav).also { L.i("提取声纹：编码 ${wav.size * 1000L / MeanVc2Speaker.SR}ms 音频用时 ${(System.nanoTime() - t0) / 1_000_000}ms，模长 ${"%.3f".format(kotlin.math.sqrt(it.sumOf { v -> v.toDouble() * v }))}") }
         }
         L.i("提取声纹：编码器已释放")
         mvxResult.value = Mv2Extracted(emb, tr0.voicedMs, wav.size * 1000 / MeanVc2Speaker.SR, src)
     }
-    /** 快捷录音（悬浮窗）交回：提取音色模型 / 音效包添加到「快捷录音」分组 / 导入本地音频 / 文件变声的待转换文件（round5） */
+    /** 快捷录音（悬浮窗）交回：提取音色 / 音效包添加到「快捷录音」分组 / 导入本地音频 / 文件变声的待转换文件（round5） */
     private fun onQuickRec(r: QuickRec.Result) {
         val u = Uri.fromFile(r.file)
         L.i("快捷录音：处理 ${r.target} ${r.file.name} ${r.ms}ms 来源 ${if (r.src == 1) "其他 App 的声音" else "麦克风"}")

@@ -85,7 +85,7 @@ internal fun DownloadNetHintDialog(openRepo: () -> Unit, manualImport: ((Int) ->
     // round5：MeanVC2 实时套装 / 说话人编码器下载失败时用 MeanVC2 版（第 3 条不同）；round6：去掉「下载慢或中断？」里的「手动导入」按钮
     val mv2 = kind != 0 && manualImport != null
     val sfx = topic == DownloadNetHint.TOPIC_SFX
-    // round5：没有启用模型仓库 / round6：启用的仓库里没有官方仓库 → 不下载，提示去设置或官网资源下载页（round8；MeanVC2 / 编码器另给「手动导入」）
+    // round5：没有启用模型仓库 / round6：启用的仓库里没有官方仓库 → 不下载，提示去设置或官网资源下载页（round8；round9 起 MeanVC2 / 编码器也不再给「手动导入」，用户 12-15 16:46 定）
     val noRepo = DownloadNetHint.noRepo.value
     val noOff = DownloadNetHint.noOfficial.value
     if (noRepo || noOff) {
@@ -93,10 +93,10 @@ internal fun DownloadNetHintDialog(openRepo: () -> Unit, manualImport: ((Int) ->
             if (noRepo) Text(tr("在线下载要先在「设置 › 模型仓库」添加并启用官方仓库，地址可在 QQ 群或腾讯频道获取。"), fontSize = 14.sp)
             else Text(tr("已启用的模型仓库都不是官方仓库。第三方仓库由第三方维护，MicMask 无法审核其内容，里面可能没有基础模型等文件，下载可能失败或用不了。建议在「设置 › 模型仓库」添加并启用官方仓库，地址可在 QQ 群或腾讯频道获取。"), fontSize = 14.sp)
             Text(tr("也可以：") + resourceTip(topic, baseReady), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-            if (mv2) Text(tr("也可以把从别处下载的 MeanVC2 模型文件或 zip 用「手动导入」导入。"), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            // round9（用户 12-15 16:46）：说明「仍然下载」后不再提醒（noOfficialAck 只在本次运行内有效，与 round6 规则一致）
+            if (noOff) Text(tr("点「仍然下载」后，在你关闭并重新打开 App 之前不会再提醒。"), fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             TextButton(tr("打开模型仓库设置"), onClick = { show = false; openRepo() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             ResourcePageButtons(anchors)
-            if (mv2) TextButton(tr("手动导入"), onClick = { show = false; manualImport?.invoke(kind) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             if (noOff) TextButton(tr("仍然下载"), onClick = { show = false; val p = DownloadNetHint.proceed; DownloadNetHint.proceed = null; p?.invoke() },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             TextButton(tr("知道了"), onClick = { show = false }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),

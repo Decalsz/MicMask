@@ -25,6 +25,8 @@
 - 单测：RepoGateTest（官方仓库判定与添加仓库同一规则、拦截 / 仍然下载）
 - 关于 → 参考项目重新排序（README 同步）：实时变声（RVC WebUI、atri-vc、mobile-rvc、RVC-Android）→ 声纹变声（MeanVC2、MeanVC2-ONNX、Vocos、WavLM、说话人编码器）→ 文字转语音 → 音高提取与人声处理 → 推理运行时 → 系统权限与注入 → 界面组件；推理运行时补上 LiteRT（天玑 NPU 声码器用，Apache-2.0），NOTICE 许可一览同步。
 - 模块：修复 alpha.9 模块报「Zygisk 4，App 需要 5」（编译脚本里 Zygisk 版本号仍为 4；现改由 module.prop 的 versionCode 传入并与 App 核对）。
+- 「还没有启用模型仓库」「没有启用官方模型仓库」弹窗去掉「手动导入」按钮和对应说明；「没有启用官方模型仓库」说明点「仍然下载」后，在关闭并重新打开 App 之前不再提醒。
+- 「提取音色模型」改名「提取音色」，在「更多」里移到「文件变声」上面。
 
 ## [2.1.4-alpha.9] - 2026-12-15
 
