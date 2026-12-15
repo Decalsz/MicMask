@@ -19,6 +19,8 @@ MicMask 由 atri-vc 改造而来，保留其版权与许可声明：
 
 Apache-2.0 全文见 notices/Apache-2.0.txt。ui2/glass 下的组件经 Miuzarte/ScrcpyForAndroid（Apache-2.0）移植而来，源文件头部保留了出处。
 
+## 第三方组件 · RVC 实时变声
+
 ### mobile-rvc（MIT）
 
 原生 NEON fp16 声码器（`app/src/main/cpp/vocoder/`：conv_f16/conv_f32 卷积内核、线程池、NSF-HiFiGAN 解码器）移植自
@@ -40,46 +42,7 @@ mobile-rvc 的解码器结构又移植自 RVC（mobile-rvc 的 THIRD_PARTY_NOTIC
 >
 > （许可条款与上文 MIT 相同）
 
-### TorchGate / noisereduce（MIT）
-
-输入/输出降噪（`app/src/main/kotlin/com/taocrypt/micmask/TorchGate.kt`，Kotlin 重写并改为噪声谱持续跟踪）参考了 RVC WebUI 中的
-[TorchGate](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/tree/main/tools/torchgate)（作者 Asaf Zorea，随 RVC 以 MIT 许可发布，声明见上文 `notices/RVC-MIT.txt`），其谱门限算法源自
-[timsainb/noisereduce](https://github.com/timsainb/noisereduce)。全文见 `notices/noisereduce-MIT.txt`：
-
-> noisereduce — https://github.com/timsainb/noisereduce
-> MIT License, Copyright (c) 2019, Tim Sainburg
->
-> （许可条款与上文 MIT 相同）
-
-### FCPE 音高模型（MIT，按需下载，不随 APK 分发）
-
-实时变声的可选「音高算法 → FCPE」使用 torchfcpe 0.0.4 自带的 FCPE 模型 `fcpe_c_v001`。ONNX 导出与 INT8（静态 QDQ）量化由 MicMask 完成，
-得到 `fcpe_q8.onnx`（14,787,314 字节，sha256 `46c0e81a0d115e068f49df8d957fb29cc19d7e101b23013ce933e190de84f7e6`），
-托管在官方模型仓库（CNB `taocrypt/MicMask` 与魔搭镜像，`base/` 目录，附 `LICENSE-FCPE.txt`，清单 `pitch` 段），只在用户选择 FCPE 时从用户添加的模型仓库下载，不包含在本仓库与 APK 中。
-mel 前端与 local_argmax 解码（`core/Fcpe.kt`）按 torchfcpe 源码用 Kotlin 重写。MIT 全文见 notices/FCPE-MIT.txt。
-
-> FCPE — https://github.com/CNChTu/FCPE （PyPI: torchfcpe）
-> MIT License
-> Copyright (c) 2023 CN_ChiTu
-
-### 3D-Speaker CAM++ 说话人嵌入模型（Apache-2.0，按需下载，不随 APK 分发）
-
-可选功能「声纹门限」使用 3D-Speaker 的 CAM++ 中文通用说话人确认模型（`speech_campplus_sv_zh-cn_16k-common`，约 20 万说话人训练，输出 192 维嵌入），
-ONNX 版本由 k2-fsa/sherpa-onnx 导出。模型文件 `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`（28,281,139 字节，
-sha256 `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`）只在用户打开该功能或录入声纹时从原发布地址下载，
-不包含在本仓库与 APK 中。fbank 前处理（`SpeakerFbank.kt`）按 3D-Speaker / torchaudio Kaldi fbank 的参数用 Kotlin 重写。
-Apache-2.0 全文见 notices/Apache-2.0.txt。
-
-> 3D-Speaker — https://github.com/modelscope/3D-Speaker
-> Copyright 3D-Speaker (https://github.com/alibaba-damo-academy/3D-Speaker). All Rights Reserved.
-> Licensed under the Apache License, Version 2.0
->
-> 模型：ModelScope iic/speech_campplus_sv_zh-cn_16k-common — https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common （Apache License 2.0）
-> 论文：Hui Wang, Siqi Zheng, Yafeng Chen, Luyao Cheng, Qian Chen. CAM++: A Fast and Efficient Network for Speaker Verification Using Context-Aware Masking. arXiv:2303.00332
->
-> ONNX 导出：k2-fsa/sherpa-onnx — https://github.com/k2-fsa/sherpa-onnx （Apache-2.0），
-> 发布页 https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models ，
-> 镜像 https://huggingface.co/csukuangfj/speaker-embedding-models
+## 第三方组件 · 声纹变声（MeanVC2）
 
 ### MeanVC2 声纹变声（实验，feat/meanvc2；模型按需下载，不随 APK 分发）
 
@@ -108,6 +71,74 @@ Apache-2.0 全文见 notices/Apache-2.0.txt。
   - 提取出的声纹（256 个数）保存在本机，可随音色导出包分享；导入方无需下载编码器。
 
 原作者不为本应用背书。只可提取本人或已取得声音本人同意的声音。
+
+## 第三方组件 · 音高提取与人声处理
+
+### FCPE 音高模型（MIT，按需下载，不随 APK 分发）
+
+实时变声的可选「音高算法 → FCPE」使用 torchfcpe 0.0.4 自带的 FCPE 模型 `fcpe_c_v001`。ONNX 导出与 INT8（静态 QDQ）量化由 MicMask 完成，
+得到 `fcpe_q8.onnx`（14,787,314 字节，sha256 `46c0e81a0d115e068f49df8d957fb29cc19d7e101b23013ce933e190de84f7e6`），
+托管在官方模型仓库（CNB `taocrypt/MicMask` 与魔搭镜像，`base/` 目录，附 `LICENSE-FCPE.txt`，清单 `pitch` 段），只在用户选择 FCPE 时从用户添加的模型仓库下载，不包含在本仓库与 APK 中。
+mel 前端与 local_argmax 解码（`core/Fcpe.kt`）按 torchfcpe 源码用 Kotlin 重写。MIT 全文见 notices/FCPE-MIT.txt。
+
+> FCPE — https://github.com/CNChTu/FCPE （PyPI: torchfcpe）
+> MIT License
+> Copyright (c) 2023 CN_ChiTu
+
+### Alkove（声纹聚焦，Apache-2.0：代码与模型权重）
+
+可选功能「声纹聚焦（Alkove）」（`AlkoveFocus.kt` / `AlkoveStore.kt`，默认关闭）通过 Maven 依赖 `ai.alkove:alkove:0.5.0`
+（仓库 https://maven.alkove.ai ）调用 Alkove 的端侧声纹聚焦，APK 中包含其原生库 `libalkove.so`（仅 arm64-v8a）。
+模型 `alkove-focus-1.alk`、`alkove-cue-1-preview.alk`、`alkove-timbre-1.alk` 不包含在本仓库与 APK 中，
+只在用户选择该功能或注册声纹时，按 SDK 0.5.0 钉定的 revision 从 Hugging Face（或其镜像 hf-mirror.com）下载并校验 sha256。
+Alkove 的代码与模型权重均以 Apache License 2.0 发布（全文见 `notices/Apache-2.0.txt`），其 NOTICE 原文收录于 `notices/alkove-NOTICE.txt`。
+
+> Alkove — https://github.com/alkove-ai/alkove · https://alkove.ai
+> Copyright 2026 Eddy Bordi. Licensed under the Apache License, Version 2.0
+>
+> 模型：https://huggingface.co/alkove-ai/alkove-focus-1 （revision 69075e5）、
+> https://huggingface.co/alkove-ai/alkove-cue-1-preview （revision 0e1f303）、
+> https://huggingface.co/alkove-ai/alkove-timbre-1 （revision cb87ad7），均为 Apache License 2.0
+>
+> alkove-focus-1 由 GTCRN 检查点（https://github.com/Xiaobin-Rong/gtcrn ，在 DNS3 上训练）继续训练而来：
+> MIT License, Copyright (c) 2024 Rong Xiaobin（全文见 `notices/alkove-NOTICE.txt`）
+>
+> libalkove.so 中 alkove-core 的文本表（crates/core/src/text/tables.rs）派生自 Unicode Character Database 16.0：
+> Unicode License v3, Copyright © 1991-2024 Unicode, Inc.（全文见 `notices/alkove-NOTICE.txt`）
+
+本功能的接入思路参考了一位用户转来的 Alkove 接入提案（alkove-micmask.patch 及其说明）：在实时变声链路里、RVC 之前插入 Alkove Focus，
+在 App 里用 Timbre 注册声纹后交给注入进程使用。本仓库按现有架构重新实现（模型改为运行时下载、与声纹门限并列为下拉选项、经 tune 参数传声纹）。
+感谢 Eddy Bordi 与 Alkove 项目、Rong Xiaobin（GTCRN），以及提出该提案的用户。
+
+### TorchGate / noisereduce（MIT）
+
+输入/输出降噪（`app/src/main/kotlin/com/taocrypt/micmask/TorchGate.kt`，Kotlin 重写并改为噪声谱持续跟踪）参考了 RVC WebUI 中的
+[TorchGate](https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI/tree/main/tools/torchgate)（作者 Asaf Zorea，随 RVC 以 MIT 许可发布，声明见上文 `notices/RVC-MIT.txt`），其谱门限算法源自
+[timsainb/noisereduce](https://github.com/timsainb/noisereduce)。全文见 `notices/noisereduce-MIT.txt`：
+
+> noisereduce — https://github.com/timsainb/noisereduce
+> MIT License, Copyright (c) 2019, Tim Sainburg
+>
+> （许可条款与上文 MIT 相同）
+
+### 3D-Speaker CAM++ 说话人嵌入模型（Apache-2.0，按需下载，不随 APK 分发）
+
+可选功能「声纹门限」使用 3D-Speaker 的 CAM++ 中文通用说话人确认模型（`speech_campplus_sv_zh-cn_16k-common`，约 20 万说话人训练，输出 192 维嵌入），
+ONNX 版本由 k2-fsa/sherpa-onnx 导出。模型文件 `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`（28,281,139 字节，
+sha256 `e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25`）只在用户打开该功能或录入声纹时从原发布地址下载，
+不包含在本仓库与 APK 中。fbank 前处理（`SpeakerFbank.kt`）按 3D-Speaker / torchaudio Kaldi fbank 的参数用 Kotlin 重写。
+Apache-2.0 全文见 notices/Apache-2.0.txt。
+
+> 3D-Speaker — https://github.com/modelscope/3D-Speaker
+> Copyright 3D-Speaker (https://github.com/alibaba-damo-academy/3D-Speaker). All Rights Reserved.
+> Licensed under the Apache License, Version 2.0
+>
+> 模型：ModelScope iic/speech_campplus_sv_zh-cn_16k-common — https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common （Apache License 2.0）
+> 论文：Hui Wang, Siqi Zheng, Yafeng Chen, Luyao Cheng, Qian Chen. CAM++: A Fast and Efficient Network for Speaker Verification Using Context-Aware Masking. arXiv:2303.00332
+>
+> ONNX 导出：k2-fsa/sherpa-onnx — https://github.com/k2-fsa/sherpa-onnx （Apache-2.0），
+> 发布页 https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models ，
+> 镜像 https://huggingface.co/csukuangfj/speaker-embedding-models
 
 ### WebRTC AEC3 / webrtc-aec3-kmp（软件回声消除，MIT + BSD-3-Clause）
 
@@ -139,30 +170,7 @@ Apache-2.0 全文见 notices/Apache-2.0.txt。
 
 感谢 Enaium、WebRTC 项目作者、Abseil 作者、Baptiste Lepilleur 与 JsonCpp 作者、大浦拓哉（Takuya OOURA）。
 
-### Alkove（声纹聚焦，Apache-2.0：代码与模型权重）
-
-可选功能「声纹聚焦（Alkove）」（`AlkoveFocus.kt` / `AlkoveStore.kt`，默认关闭）通过 Maven 依赖 `ai.alkove:alkove:0.5.0`
-（仓库 https://maven.alkove.ai ）调用 Alkove 的端侧声纹聚焦，APK 中包含其原生库 `libalkove.so`（仅 arm64-v8a）。
-模型 `alkove-focus-1.alk`、`alkove-cue-1-preview.alk`、`alkove-timbre-1.alk` 不包含在本仓库与 APK 中，
-只在用户选择该功能或注册声纹时，按 SDK 0.5.0 钉定的 revision 从 Hugging Face（或其镜像 hf-mirror.com）下载并校验 sha256。
-Alkove 的代码与模型权重均以 Apache License 2.0 发布（全文见 `notices/Apache-2.0.txt`），其 NOTICE 原文收录于 `notices/alkove-NOTICE.txt`。
-
-> Alkove — https://github.com/alkove-ai/alkove · https://alkove.ai
-> Copyright 2026 Eddy Bordi. Licensed under the Apache License, Version 2.0
->
-> 模型：https://huggingface.co/alkove-ai/alkove-focus-1 （revision 69075e5）、
-> https://huggingface.co/alkove-ai/alkove-cue-1-preview （revision 0e1f303）、
-> https://huggingface.co/alkove-ai/alkove-timbre-1 （revision cb87ad7），均为 Apache License 2.0
->
-> alkove-focus-1 由 GTCRN 检查点（https://github.com/Xiaobin-Rong/gtcrn ，在 DNS3 上训练）继续训练而来：
-> MIT License, Copyright (c) 2024 Rong Xiaobin（全文见 `notices/alkove-NOTICE.txt`）
->
-> libalkove.so 中 alkove-core 的文本表（crates/core/src/text/tables.rs）派生自 Unicode Character Database 16.0：
-> Unicode License v3, Copyright © 1991-2024 Unicode, Inc.（全文见 `notices/alkove-NOTICE.txt`）
-
-本功能的接入思路参考了一位用户转来的 Alkove 接入提案（alkove-micmask.patch 及其说明）：在实时变声链路里、RVC 之前插入 Alkove Focus，
-在 App 里用 Timbre 注册声纹后交给注入进程使用。本仓库按现有架构重新实现（模型改为运行时下载、与声纹门限并列为下拉选项、经 tune 参数传声纹）。
-感谢 Eddy Bordi 与 Alkove 项目、Rong Xiaobin（GTCRN），以及提出该提案的用户。
+## 第三方组件 · 系统权限与注入
 
 ### VirtuMic（系统权限模块，MIT）
 
@@ -197,38 +205,17 @@ MicMask 改为：共享通道放在 `/dev/micmask`（专用 SELinux 类型 `micm
 与 [zygisk-module-sample](https://github.com/topjohnwu/zygisk-module-sample) 的 `zygisk.hpp`（ISC，Copyright 2022-2023 John "topjohnwu" Wu），
 均在构建时按 `tools/magisk-module/native/deps.lock.json` 固定 sha256 下载，许可全文随模块分发（`licenses/`）。
 
-感谢以上作者。
+## 第三方组件 · 界面组件
 
-| 组件 | 许可 |
-|---|---|
-| AndroidX / Jetpack Compose | Apache-2.0 |
-| Miuix (compose-miuix-ui)：界面组件库；ui2/glass 液态玻璃组件基于其示例工程 | Apache-2.0 |
-| Kyant0/AndroidLiquidGlass（miuix 示例中液态玻璃效果的来源） | Apache-2.0 |
-| Shizuku API / Provider | Apache-2.0 |
-| VirtuMic：Magisk 系统权限模块的安装入口与 priv-app / privapp-permissions 结构（tools/magisk-module） | MIT（见上文） |
-| GlassMic：模块「进程内供音」的 Zygisk loader / 录音 hook / 读取器结构（tools/magisk-module/native，改写） | GPL-3.0（见上文） |
-| ShadowHook v2.0.1：进程内供音的 inline hook（静态链进模块的 libmicmask_zyg.so，另带 libshadowhook_nothing.so） | MIT |
-| zygisk-module-sample `zygisk.hpp`：Zygisk API 头文件 | ISC |
-| ONNX Runtime | MIT |
-| TorchGate（RVC WebUI，Asaf Zorea）/ noisereduce：输入/输出谱门限降噪思路（TorchGate.kt，Kotlin 重写） | MIT（见上文） |
-| mobile-rvc：原生 NEON fp16 声码器内核（app/src/main/cpp/vocoder） | MIT（见上文） |
-| mobile-rvc：AI 实时「响度跟随」「共振峰」「相位锁定」的思路与默认值（LiveRvc.kt、PhaseLock.kt，Kotlin 重写，共振峰改为 PSOLA） | MIT（见上文） |
-| RVC WebUI：合成器 / 声码器结构（经 mobile-rvc） | MIT（见 notices/RVC-MIT.txt） |
-| TTS 前端数据表（GPT-SoVITS / pypinyin / g2pW / chinese-roberta 词表） | MIT / MIT / Apache-2.0 / Apache-2.0 |
-| 内置音效 app/src/main/assets/sfx | CC0 1.0 / 公有领域（见 sfx/LICENSES.md） |
-| 3D-Speaker CAM++ 说话人嵌入模型（sherpa-onnx 导出的 ONNX，声纹门限按需下载，不随 APK 分发） | Apache-2.0（见上文） |
-| webrtc-aec3-kmp：软件回声消除的 Kotlin/JNI 绑定（Maven 依赖，含 libwebrtc_aec3_jni.so） | MIT（POM 写 BSD-3-Clause，见上文） |
-| WebRTC AEC3（经 webrtc-aec3-kmp）及其包含的 Abseil / JsonCpp / Ooura FFT | BSD-3-Clause + 专利授权 / Apache-2.0 / MIT 或公有领域 / Ooura 许可（见上文） |
-| Alkove SDK `ai.alkove:alkove`（含 libalkove.so）与 Focus / Cue / Timbre 模型权重（声纹聚焦按需下载，不随 APK 分发） | Apache-2.0（Focus 派生自 GTCRN，MIT；文本表 Unicode License v3；见上文） |
-| Concentus `io.github.jaredmdobson:concentus:1.0.2`：「传音」MicMask 自有协议的 Opus 编解码（手机与电脑版共用） | BSD-3-Clause（libopus：Xiph.Org、Skype、CSIRO、Microsoft 等；全文见 notices/concentus-BSD-3.txt） |
-| JmDNS `org.jmdns:jmdns`：电脑版局域网发现（mDNS） | Apache-2.0 |
-| JSON-java `org.json:json`：电脑版解析 GitHub Release / Beacon 数据 | Public Domain |
-| Compose Multiplatform（JetBrains）：电脑版界面框架 | Apache-2.0 |
-| ZXing core `com.google.zxing:core:3.5.3`：「传音」二维码生成与解码（手机） | Apache-2.0（Copyright ZXing authors） |
-| zxing-android-embedded `com.journeyapps:zxing-android-embedded:4.3.0`：「传音」扫码界面（手机） | Apache-2.0（Copyright JourneyApps） |
-| JNA `net.java.dev.jna:jna:5.15.0`（含 jnidispatch.dll）：电脑版调用 Windows 系统接口 / 原生音频库 | Apache-2.0 或 LGPL-2.1+ 双许可，MicMask 按 Apache-2.0 使用 |
-| QR Code generator（Project Nayuki）`io.nayuki:qrcodegen:1.8.0`：电脑版「接收」二维码生成 | MIT（全文见 notices/qrcodegen-MIT.txt） |
-| Tailscale 远程组网插件（`plugins/tailscale`，基于 tailscale.com Go 库）：**不随 APK / 电脑版安装包分发**，单独发布 | 插件代码 GPL-3.0；Tailscale 为 BSD-3-Clause，其余依赖见随插件发布的 `micmask-tailscale-<版本>-<平台>-licenses.txt` |
+### liquid-glass（MIT）
+
+官网赞赏墙弹幕的液态玻璃折射（`site/vendor/liquid-glass.js`）原样收录自
+[deepika-builds/liquid-glass](https://github.com/deepika-builds/liquid-glass)，文件头部注明了出处。全文见 `notices/liquid-glass-MIT.txt`：
+
+> liquid-glass — https://github.com/deepika-builds/liquid-glass
+> MIT License, Copyright (c) 2026 Deepika Rao
+
+## 第三方组件 · 其他组件
 
 ### 传音二维码与电脑版组件（ZXing、JNA、QR Code generator）
 
@@ -245,22 +232,6 @@ MicMask 改为：共享通道放在 `/dev/micmask`（专用 SELinux 类型 `micm
 `plugins/tailscale/` 是可选的远程组网插件（基于 [tailscale.com](https://github.com/tailscale/tailscale) 的 Go 库，BSD-3-Clause，Copyright (c) 2020 Tailscale Inc & contributors）。
 插件**不包含在 APK 与电脑版安装包中**，作为独立文件单独发布；每个平台的插件自带完整第三方许可清单
 `micmask-tailscale-<版本>-<平台>-licenses.txt`（由 CI 生成，随插件一起发布），详见插件目录的 `README.md`（含 tailscale.com 的 BSD-3-Clause 原文）。「Tailscale」是 Tailscale Inc. 的商标，MicMask 与其无关联。
-
-## 模型与声音
-
-本仓库与发行版 APK 不包含任何音色模型。用户自行导入或通过自填仓库下载的模型，其权利归各自权利人所有，使用者须确保拥有使用授权。
-
-## 名称与图标
-
-「MicMask」名称与图标仅用于标识本项目。基于本项目的修改版请使用不同的名称与图标，避免与官方版本混淆。
-
-### liquid-glass（MIT）
-
-官网赞赏墙弹幕的液态玻璃折射（`site/vendor/liquid-glass.js`）原样收录自
-[deepika-builds/liquid-glass](https://github.com/deepika-builds/liquid-glass)，文件头部注明了出处。全文见 `notices/liquid-glass-MIT.txt`：
-
-> liquid-glass — https://github.com/deepika-builds/liquid-glass
-> MIT License, Copyright (c) 2026 Deepika Rao
 
 ### MicYou（GPL-3.0-or-later + MicYou Plugin Exception 1.0）
 
@@ -291,6 +262,49 @@ https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip 下载并
 允许把 VB-CABLE 包原样随软件分发，并可嵌入安装程序静默安装，条件是用户能清楚识别 VB-CABLE 是 VB-Audio 的应用、并有机会捐赠；
 须写明 VB-CABLE 的来源 www.vb-cable.com 以及「VB-CABLE 是捐赠软件，欢迎参与」。若在企业、机构等专业环境分发，须按数量向 VB-Audio 购买授权。
 VB-CABLE A+B、C+D 不可分发，MicMask 不附带。VB-CABLE 不是 GPL 软件，不受 MicMask 的 GPL-3.0 约束；MicMask 与 VB-Audio 无关联。
+
+## 第三方组件许可一览
+
+感谢以上作者。
+
+| 组件 | 许可 |
+|---|---|
+| mobile-rvc：原生 NEON fp16 声码器内核（app/src/main/cpp/vocoder） | MIT（见上文） |
+| mobile-rvc：AI 实时「响度跟随」「共振峰」「相位锁定」的思路与默认值（LiveRvc.kt、PhaseLock.kt，Kotlin 重写，共振峰改为 PSOLA） | MIT（见上文） |
+| RVC WebUI：合成器 / 声码器结构（经 mobile-rvc） | MIT（见 notices/RVC-MIT.txt） |
+| TorchGate（RVC WebUI，Asaf Zorea）/ noisereduce：输入/输出谱门限降噪思路（TorchGate.kt，Kotlin 重写） | MIT（见上文） |
+| 3D-Speaker CAM++ 说话人嵌入模型（sherpa-onnx 导出的 ONNX，声纹门限按需下载，不随 APK 分发） | Apache-2.0（见上文） |
+| webrtc-aec3-kmp：软件回声消除的 Kotlin/JNI 绑定（Maven 依赖，含 libwebrtc_aec3_jni.so） | MIT（POM 写 BSD-3-Clause，见上文） |
+| WebRTC AEC3（经 webrtc-aec3-kmp）及其包含的 Abseil / JsonCpp / Ooura FFT | BSD-3-Clause + 专利授权 / Apache-2.0 / MIT 或公有领域 / Ooura 许可（见上文） |
+| Alkove SDK `ai.alkove:alkove`（含 libalkove.so）与 Focus / Cue / Timbre 模型权重（声纹聚焦按需下载，不随 APK 分发） | Apache-2.0（Focus 派生自 GTCRN，MIT；文本表 Unicode License v3；见上文） |
+| TTS 前端数据表（GPT-SoVITS / pypinyin / g2pW / chinese-roberta 词表） | MIT / MIT / Apache-2.0 / Apache-2.0 |
+| ONNX Runtime | MIT |
+| Shizuku API / Provider | Apache-2.0 |
+| VirtuMic：Magisk 系统权限模块的安装入口与 priv-app / privapp-permissions 结构（tools/magisk-module） | MIT（见上文） |
+| GlassMic：模块「进程内供音」的 Zygisk loader / 录音 hook / 读取器结构（tools/magisk-module/native，改写） | GPL-3.0（见上文） |
+| ShadowHook v2.0.1：进程内供音的 inline hook（静态链进模块的 libmicmask_zyg.so，另带 libshadowhook_nothing.so） | MIT |
+| zygisk-module-sample `zygisk.hpp`：Zygisk API 头文件 | ISC |
+| AndroidX / Jetpack Compose | Apache-2.0 |
+| Miuix (compose-miuix-ui)：界面组件库；ui2/glass 液态玻璃组件基于其示例工程 | Apache-2.0 |
+| Kyant0/AndroidLiquidGlass（miuix 示例中液态玻璃效果的来源） | Apache-2.0 |
+| Compose Multiplatform（JetBrains）：电脑版界面框架 | Apache-2.0 |
+| 内置音效 app/src/main/assets/sfx | CC0 1.0 / 公有领域（见 sfx/LICENSES.md） |
+| Concentus `io.github.jaredmdobson:concentus:1.0.2`：「传音」MicMask 自有协议的 Opus 编解码（手机与电脑版共用） | BSD-3-Clause（libopus：Xiph.Org、Skype、CSIRO、Microsoft 等；全文见 notices/concentus-BSD-3.txt） |
+| JmDNS `org.jmdns:jmdns`：电脑版局域网发现（mDNS） | Apache-2.0 |
+| JSON-java `org.json:json`：电脑版解析 GitHub Release / Beacon 数据 | Public Domain |
+| ZXing core `com.google.zxing:core:3.5.3`：「传音」二维码生成与解码（手机） | Apache-2.0（Copyright ZXing authors） |
+| zxing-android-embedded `com.journeyapps:zxing-android-embedded:4.3.0`：「传音」扫码界面（手机） | Apache-2.0（Copyright JourneyApps） |
+| JNA `net.java.dev.jna:jna:5.15.0`（含 jnidispatch.dll）：电脑版调用 Windows 系统接口 / 原生音频库 | Apache-2.0 或 LGPL-2.1+ 双许可，MicMask 按 Apache-2.0 使用 |
+| QR Code generator（Project Nayuki）`io.nayuki:qrcodegen:1.8.0`：电脑版「接收」二维码生成 | MIT（全文见 notices/qrcodegen-MIT.txt） |
+| Tailscale 远程组网插件（`plugins/tailscale`，基于 tailscale.com Go 库）：**不随 APK / 电脑版安装包分发**，单独发布 | 插件代码 GPL-3.0；Tailscale 为 BSD-3-Clause，其余依赖见随插件发布的 `micmask-tailscale-<版本>-<平台>-licenses.txt` |
+
+## 模型与声音
+
+本仓库与发行版 APK 不包含任何音色模型。用户自行导入或通过自填仓库下载的模型，其权利归各自权利人所有，使用者须确保拥有使用授权。
+
+## 名称与图标
+
+「MicMask」名称与图标仅用于标识本项目。基于本项目的修改版请使用不同的名称与图标，避免与官方版本混淆。
 
 ## RVC 性能测试人声
 

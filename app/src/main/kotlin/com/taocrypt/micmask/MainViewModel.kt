@@ -1938,7 +1938,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * round5：没有启用的模型仓库就不下载（也不启动下载前台服务），弹「还没有启用模型仓库」提示（打开模型仓库设置 / 去腾讯频道；MeanVC2 / 编码器另给「手动导入」）。
      * round6：启用了仓库但里面没有官方仓库（判定与「添加仓库」时同一套 OfficialRepo.isOfficial，见 RepoGate.check）→ 仓库汇总里可能没有基础模型 /
      * MeanVC2 文件，先弹「没有启用官方模型仓库」提示；用户点「仍然下载」后本进程不再拦，并重新执行 [retry]。
-     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里去腾讯频道搜的 tag，kind 非 0 时为 #MeanVC2）。返回 true = 已拦下
+     * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里去腾讯频道搜的 tag，kind 非 0 时为 #MeanVC2基础模型）。返回 true = 已拦下
      */
     private fun noRepoBlock(what: String, kind: Int = 0, topic: Int = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_GENERIC, retry: () -> Unit = {}): Boolean {
         val st = com.taocrypt.micmask.repo.RepoGate.check(mvxRepos())
@@ -2230,9 +2230,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun fcpeDownload(onDone: (Boolean) -> Unit) {
         if (fcpeJob?.isActive == true) return
-        if (noRepoBlock("FCPE 音高模型") { fcpeDownload(onDone) }) { onDone(false); return }
+        if (noRepoBlock("FCPE 音高模型", topic = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_FCPE) { fcpeDownload(onDone) }) { onDone(false); return }
         fcpeJob = viewModelScope.launch(Dispatchers.IO) {
-            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("FCPE 音高模型"))
+            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("FCPE 音高模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_FCPE)
             val ok = try {
                 fcpeProgress.value = tr("准备下载…")
                 val urls = _state.value.repos.filter { it.on }.map { it.url }
@@ -3971,7 +3971,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun dlNetNote(t: Throwable?): String =
         if (com.taocrypt.micmask.repo.DownloadNetHint.failed(t)) tr("（通常是网络问题，与 App 无关）") else ""
 
-    /** round6（第 9 项）：文件变声 / TTS 模型下载失败：网络问题弹「下载慢或中断？」，其它原因（仓库里没有、校验失败…）弹「模型下载失败」+ 腾讯频道说明（文件变声 #基础模型、TTS #GPT-SoVITS） */
+    /** round6（第 9 项）：文件变声 / TTS 模型下载失败：网络问题弹「下载慢或中断？」，其它原因（仓库里没有、校验失败…）弹「模型下载失败」+ 腾讯频道说明（round7：按正在下的文件分基础 / 音色 tag，见 DownloadNetHint.refine） */
     private fun dlFailNote(t: Throwable?, topic: Int): String {
         val n = dlNetNote(t)
         if (n.isEmpty() && t !is java.util.concurrent.CancellationException)

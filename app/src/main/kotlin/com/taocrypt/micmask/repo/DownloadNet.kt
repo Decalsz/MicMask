@@ -54,3 +54,22 @@ class SlowDownloadDetector(private val windowMs: Long = DownloadNetRules.SLOW_WI
         return false
     }
 }
+
+/**
+ * round7：去腾讯频道搜索 tag 的入口细化（纯逻辑，不碰 Android / Compose）。[entry] = 入口 DownloadNetHint.TOPIC_*，[item] = 正在下的文件名 / TTS 路径（空 = 还没开始下文件）。
+ * AI 变声 / 文件变声：hubert / rmvpe / fcpe → #RVC基础模型（TOPIC_RVC_BASE），其余（音色合成器、索引、句级模型）→ #RVC音色模型（TOPIC_RVC_VOICE）；
+ * 文字转语音：ref/ 下的参考音色 → #GPT-SoVITS音色模型（TOPIC_TTS_VOICE），其余 → #GPT-SoVITS基础模型（TOPIC_TTS_BASE）；其它入口不变。
+ */
+object DownloadTopic {
+    fun isRvcBase(name: String): Boolean = name.substringAfterLast('/').lowercase().let {
+        it.startsWith("hubert") || it.startsWith("rmvpe") || it.startsWith("fcpe")
+    }
+
+    fun refine(entry: Int, item: String): Int = when {
+        item.isBlank() -> entry
+        entry == DownloadNetHint.TOPIC_MODEL || entry == DownloadNetHint.TOPIC_FILE ->
+            if (isRvcBase(item)) DownloadNetHint.TOPIC_RVC_BASE else DownloadNetHint.TOPIC_RVC_VOICE
+        entry == DownloadNetHint.TOPIC_TTS -> if (item.startsWith("ref/")) DownloadNetHint.TOPIC_TTS_VOICE else DownloadNetHint.TOPIC_TTS_BASE
+        else -> entry
+    }
+}

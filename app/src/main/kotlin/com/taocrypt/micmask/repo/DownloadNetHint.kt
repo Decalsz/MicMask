@@ -9,17 +9,19 @@ object DownloadNetHint {
     /** 弹窗开关（V2App 根部渲染）；反馈分流选「下载慢 / 中断」也用它 */
     val show = androidx.compose.runtime.mutableStateOf(false)
 
-    private class Session { val det = SlowDownloadDetector(); @Volatile var shown = false }
+    private class Session { val det = SlowDownloadDetector(); @Volatile var shown = false; @Volatile var item = "" }
     @Volatile private var cur: Session? = null
     private fun session(): Session = cur ?: Session().also { cur = it }
 
-    /** 新的一次下载开始；[t] = 本次下载的入口（决定弹窗去腾讯频道搜哪个 tag），见 TOPIC_* */
+    /** 新的一次下载开始；[t] = 本次下载的入口（决定弹窗去腾讯频道搜哪个 tag），见 TOPIC_*；正在下的文件由 [item] 记录 */
     fun begin(t: Int = TOPIC_GENERIC) { cur = Session(); pendTopic = t }
 
     /**
-     * round6：弹窗按下载入口给去腾讯频道「素材分享」的搜索 tag（用户 12-15 14:55 定）：
-     * AI 变声基础模型 / 文件变声（同一套基础模型）→ #基础模型；文字转语音（GPT-SoVITS）→ #GPT-SoVITS；MeanVC2 → #MeanVC2；音效包 → #音效包；
-     * 区分不了入口（反馈分流、FCPE、声纹模型、NPU 组件等）→ [TOPIC_GENERIC] 列出对应关系。
+     * 弹窗按下载入口给去腾讯频道「素材分享」的搜索 tag（round6 定入口；round7 按用户 12-15 新 tag 体系分基础 / 音色）：
+     * #音效包；#RVC基础模型（hubert_dyn8.onnx、rmvpe_q8.onnx、FCPE fcpe_q8.onnx）/ #RVC音色模型（AI 变声、文件变声共用）；
+     * #MeanVC2基础模型（实时套装、说话人编码器）/ #MeanVC2音色模型（提取好的声纹音色）；#GPT-SoVITS基础模型 / #GPT-SoVITS音色模型。
+     * [TOPIC_MODEL] / [TOPIC_FILE] / [TOPIC_TTS] 是「入口」，还不知道缺的是基础还是音色时两个 tag 都列；下载过程中由 [item] 记下正在下的文件，
+     * 弹窗时用 [refine] 换成具体的基础 / 音色 tag。区分不了入口（反馈分流、声纹模型、NPU 组件等）→ [TOPIC_GENERIC] 列出全部对应关系。
      */
     const val TOPIC_GENERIC = 0
     const val TOPIC_MV2 = 1
@@ -27,6 +29,17 @@ object DownloadNetHint {
     const val TOPIC_MODEL = 3
     const val TOPIC_FILE = 4
     const val TOPIC_TTS = 5
+    const val TOPIC_RVC_BASE = 6
+    const val TOPIC_RVC_VOICE = 7
+    const val TOPIC_TTS_BASE = 8
+    const val TOPIC_TTS_VOICE = 9
+    const val TOPIC_FCPE = 10
+
+    /** round7：按正在下载的文件把入口细化成基础 / 音色 tag，规则见 [DownloadTopic.refine]（纯逻辑，单测 DownloadTopicTest） */
+    fun refine(entry: Int, item: String): Int = DownloadTopic.refine(entry, item)
+
+    /** round7：下载进度回调时记下正在下的文件（DownloadService.progress 调），弹窗按它细化 tag */
+    fun item(name: String) { if (name.isNotBlank()) runCatching { session().item = name } }
     val topic = androidx.compose.runtime.mutableStateOf(TOPIC_GENERIC)
     @Volatile private var pendTopic = TOPIC_GENERIC
 
@@ -44,8 +57,9 @@ object DownloadNetHint {
 
     /** round6（第 9 项）：文件变声句级模型 / TTS 模型下载失败但不是网络问题（如仓库里没有、校验失败）：弹「模型下载失败」并按入口 [t] 给去腾讯频道的说明 */
     val failMsg = androidx.compose.runtime.mutableStateOf("")
-    fun modelFail(msg: String, t: Int = TOPIC_GENERIC) = runCatching {
-        runCatching { com.taocrypt.micmask.L.i("下载网络提示：模型下载失败（非网络），提示去腾讯频道：$msg") }
+    fun modelFail(msg: String, t0: Int = TOPIC_GENERIC) = runCatching {
+        val t = refine(t0, cur?.item ?: "")
+        runCatching { com.taocrypt.micmask.L.i("下载网络提示：模型下载失败（非网络，tag 类别 $t），提示去腾讯频道：$msg") }
         cur?.shown = true
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             importKind.value = 0; noRepo.value = false; noOfficial.value = false; proceed = null; topic.value = t
@@ -64,7 +78,7 @@ object DownloadNetHint {
     /** round5：「还没有启用模型仓库」模式（下载入口在没有启用仓库时拦下，不启动下载） */
     val noRepo = androidx.compose.runtime.mutableStateOf(false)
 
-    /** 没有启用仓库：弹「还没有启用模型仓库」（[kind] 非 0 时带「手动导入」；第 3 条搜索提示按 [kind] 选 #MeanVC2 / #基础模型） */
+    /** 没有启用仓库：弹「还没有启用模型仓库」（[kind] 非 0 时带「手动导入」；搜索提示 kind 非 0 时 #MeanVC2基础模型，否则按入口 [t]） */
     fun noRepo(kind: Int, t: Int = TOPIC_GENERIC) = runCatching {
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             importKind.value = kind; noOfficial.value = false; proceed = null
@@ -96,8 +110,8 @@ object DownloadNetHint {
     private fun fire(s: Session, why: String) {
         if (s.shown) return
         s.shown = true
-        runCatching { com.taocrypt.micmask.L.i("下载网络提示：$why") }
-        val t = pendTopic
+        val t = refine(pendTopic, s.item)
+        runCatching { com.taocrypt.micmask.L.i("下载网络提示：$why（tag 类别 $t）") }
         runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post {
             importKind.value = 0; noRepo.value = false; noOfficial.value = false; proceed = null; topic.value = t; failMsg.value = ""; show.value = true
         } }

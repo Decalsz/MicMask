@@ -93,6 +93,7 @@ class DownloadService : Service() {
 
         /** 进度 0..1；最多每 0.5 s 刷新一次通知 */
         fun progress(ctx: Context, p: Float, name: String) {
+            DownloadNetHint.item(name)   // round7：记下正在下的文件，网络 / 失败提示据此给基础或音色 tag
             if (!running) return
             pct = (p * 100).toInt().coerceIn(0, 100); sub = name
             val now = System.currentTimeMillis()
