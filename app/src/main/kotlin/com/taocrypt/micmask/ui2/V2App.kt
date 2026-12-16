@@ -1641,7 +1641,7 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
         val mv2 = remember(st.liveVoice, st.liveVoices) { vm.liveVoiceMv2() }
         val miss = remember(st.liveVoice, st.liveVoices, st.dlId, st.importing, st.modelItems, mv2) { if (mv2) vm.mv2MissingFiles().isNotEmpty() else vm.baseMissing() }
         if (miss) Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 8.dp)) {
-            Text(if (mv2) tr("当前声纹音色还缺 MeanVC2 实时套装，暂时用不了：到「提取音色」页下载，或去官网资源下载页下载「MeanVC2 基础模型」后手动导入。")
+            Text(if (mv2) tr("当前声纹音色还缺 MeanVC2 实时套装，暂时用不了：到「提取音色」页下载或去官网资源下载页下载「MeanVC2基础模型」手动导入。")
                 else tr("还缺基础模型（HuBERT / RMVPE），音色暂时用不了：先在「设置 → 模型仓库」添加官方模型仓库，再下载任意一个音色。"),
                 Modifier.padding(16.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.error)
         }
