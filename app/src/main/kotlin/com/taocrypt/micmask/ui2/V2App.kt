@@ -459,7 +459,10 @@ fun V2App(vm: MainViewModel) {
         }
         if (st.baseMissDialog && !st.importing) {
             WindowDialog(show = true, title = tr("还缺基础模型"), onDismissRequest = { vm.dismissBaseDialog() }) {
-                Text(tr("自己导入的音色也要用到基础模型（HuBERT 和 RMVPE），这台手机上还没有。\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。"), fontSize = 14.sp)
+                // 用户 12-16 23:59：写明具体缺哪个
+                val baseMiss = remember(st.baseMissDialog, st.modelItems) { vm.baseMissingFiles() }
+                Text(tr("RVC 音色要用到基础模型 HuBERT 和 RMVPE，这台手机上还缺：{0}\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。",
+                    baseMiss.joinToString("、").ifEmpty { "HuBERT、RMVPE" }), fontSize = 14.sp)
                 // round6：也可以手动下载基础模型后导入（round8：改为官网资源下载页 #rvc-base，自动滚动高亮）
                 Text(tr("也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后点「手动导入」选这些文件（可多选）。"), fontSize = 13.sp,
                     modifier = Modifier.padding(top = 8.dp))
