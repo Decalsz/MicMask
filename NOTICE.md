@@ -219,13 +219,6 @@ MicMask 改为：共享通道放在 `/dev/micmask`（专用 SELinux 类型 `micm
 - NetPilot 的上述效果来自 [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix) 0.9.5 的 miuix-glass / miuix-ui（Apache-2.0，Copyright 2026 compose-miuix-ui contributors）。MicMask 仍使用 miuix 0.9.4，没有引入 miuix-glass；以下内容改编自其源码：顶栏底带透明度曲线与遮罩色阶、底带外延 10dp 与「前景先测、底带按前景高度铺开」的布局（`GlassTopAppBar.kt`）；弹簧「阻尼 + 响应时间 → 刚度」换算（`MiuixEasing.kt`）及指示器 / 按压 / 下拉弹窗各弹簧取值（`GlassMotion.kt`）；按压缩放公式（`GlassPress.kt`）；指示器左右两边分用前沿 / 后沿弹簧（`GlassNavigationBar.kt`）；下拉面板起始比例、淡入淡出时长与收起模糊（`GlassDropdownPopup.kt` / `GlassMotion.kt`）。
 - 连续曲率圆角（`ChromeShapes.kt`）用 miuix 0.9.4 自带依赖 miuix-squircle（Apache-2.0，Copyright 2026 compose-miuix-ui contributors）的 `Path.addSquircleRect`；Miuix 自身组件的超椭圆由其 `LocalSquircleEnabled` 统一开关。
 
-### MiuixExample：OS3 动态背景、连续曲率圆角与翻页手势让位（Unlicense；动态背景部分 Apache-2.0）
-
-[katiusu/MiuixExample](https://github.com/katiusu/MiuixExample)（Unlicense，公有领域）：
-
-- `ui2/chrome/ChromeBackground.kt` 的 AGSL 着色器 `OS3_BG_FRAG`、四组 OS3 配色 / 点位预设，以及「点位按正余弦漂移、颜色在三组间弹簧过渡」的驱动方式改编自其 `ui/component/effect/`（OS3BgFrag.kt、BgEffectConfig.kt、BgEffectPainter.kt、BgEffectModifier.kt、BgEffectBackground.kt）。这些文件头部标注 `Copyright 2026, compose-miuix-ui contributors`、`SPDX-License-Identifier: Apache-2.0`（源自 compose-miuix-ui/miuix 示例工程），MicMask 按 Apache-2.0 保留该署名，并在文件头写明改动（直接用 `android.graphics.RuntimeShader`、Android 13 以下静态渐变、只画屏幕上部、后台 / 省电 / 移除动画时停止）。Apache-2.0 全文见 notices/Apache-2.0.txt。
-- 连续曲率圆角（`ui/theme/SquircleShape.kt`）与翻页手势让位（`ui/util/PagerSwipeOverride.kt`，其本身改编自 miuix `PagerGestureUtils`，Apache-2.0）只作思路参考，MicMask 的 `ChromeShapes.kt` / `EdgeBackYield.kt` 为自写，未复制其代码。
-
 ### liquid-glass（MIT）
 
 官网赞赏墙弹幕的液态玻璃折射（`site/vendor/liquid-glass.js`）原样收录自
@@ -309,7 +302,6 @@ VB-CABLE A+B、C+D 不可分发，MicMask 不附带。VB-CABLE 不是 GPL 软件
 | Miuix (compose-miuix-ui)：界面组件库；ui2/glass 液态玻璃组件基于其示例工程；miuix-squircle 连续曲率圆角 | Apache-2.0 |
 | Miuix 0.9.5 miuix-glass / miuix-ui（compose-miuix-ui）：ui2/chrome 中改编的底带曲线、弹簧参数、按压缩放公式等（见上文） | Apache-2.0 |
 | NetPilot（katiusu）：ui2/chrome 模糊顶栏、柔光玻璃底栏、宽屏侧栏、玻璃下拉选择、省电时关闭模糊的设计参考，宽屏判定条件 | Apache-2.0 |
-| MiuixExample（katiusu）：ui2/chrome 动态背景的着色器与配色预设（原文件标注 compose-miuix-ui contributors，Apache-2.0）；连续曲率圆角、翻页手势让位的思路参考 | Unlicense（动态背景部分按 Apache-2.0） |
 | Kyant0/AndroidLiquidGlass（miuix 示例中液态玻璃效果的来源） | Apache-2.0 |
 | Compose Multiplatform（JetBrains）：电脑版界面框架 | Apache-2.0 |
 | 内置音效 app/src/main/assets/sfx | CC0 1.0 / 公有领域（见 sfx/LICENSES.md） |

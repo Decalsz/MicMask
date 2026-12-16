@@ -65,7 +65,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -197,6 +196,8 @@ private class UiPrefs(ctx: Context) {
             sp.edit().remove("glass").remove("soft").apply()
             runCatching { com.taocrypt.micmask.L.i("外观迁移：旧底栏设置 soft=$so glass=$g（${if (!g) "高斯模糊" else if (so) "柔光玻璃" else "液态玻璃"}）→ 底栏样式恢复默认") }
         }
+        // uiround3：「预测性返回」（pback）与「OS3 动态背景」（bgfx）两项已删除，清掉 uiround2 测试包留下的旧键
+        if (sp.contains("pback") || sp.contains("bgfx")) sp.edit().remove("pback").remove("bgfx").apply()
     }
     var mode by mutableIntStateOf(sp.getInt("mode", 0))          // 0 跟随系统 1 浅色 2 深色
     var monet by mutableStateOf(sp.getBoolean("monet", true))
@@ -206,16 +207,14 @@ private class UiPrefs(ctx: Context) {
     var nav by mutableIntStateOf(sp.getInt("navstyle", -1))       // 底栏样式：-1 默认（液态玻璃可用时液态玻璃）/ 0 柔光玻璃 / 1 液态玻璃
     var rail by mutableStateOf(sp.getBoolean("rail", true))       // 宽屏侧栏（默认开）
     var squircle by mutableStateOf(sp.getBoolean("squircle", true))   // 连续曲率圆角（默认开）
-    var pback by mutableStateOf(sp.getBoolean("pback", true))         // 预测性返回动画（默认开）
-    var bgfx by mutableStateOf(sp.getBoolean("bgfx", true))           // OS3 动态背景（默认开）
-    var saveBlur by mutableStateOf(sp.getBoolean("psblur", true))     // 省电模式时关闭模糊 / 玻璃 / 动态背景动画（默认开）
+    var saveBlur by mutableStateOf(sp.getBoolean("psblur", true))     // 省电模式时关闭模糊 / 玻璃（默认开）
     fun save() = sp.edit().putInt("mode", mode).putBoolean("monet", monet).putInt("key", key).putBoolean("oled", oled)
         .putBoolean("topbar", topbar).putInt("navstyle", nav).putBoolean("rail", rail)
-        .putBoolean("squircle", squircle).putBoolean("pback", pback).putBoolean("bgfx", bgfx).putBoolean("psblur", saveBlur).apply()
+        .putBoolean("squircle", squircle).putBoolean("psblur", saveBlur).apply()
     /** 实际底栏样式（没选过 = 默认；液态玻璃不可用时只能柔光玻璃） */
     val navEff: Int get() = if (!ChromeCaps.liquidGlass) ChromeStyle.NAV_SOFT else if (nav < 0) ChromeStyle.defaultNav else nav
     fun chrome(powerSave: Boolean) = ChromeStyle(topBar = topbar, navStyle = navEff, rail = rail, blurOff = saveBlur && powerSave,
-        squircle = squircle, predictiveBack = pback)
+        squircle = squircle)
     fun controller(): ThemeController = micMaskThemeController(mode, monet, key)
 }
 
@@ -224,12 +223,22 @@ private class UiPrefs(ctx: Context) {
 fun V2App(vm: MainViewModel) {
     val ctx = LocalContext.current
     val ui = remember { UiPrefs(ctx) }
+    // uiround3：导航状态放在主题（OledTheme）外层：外观切换深浅色 / 纯黑 / 取色时即使主题子树有变化，也不丢当前二级页与 tab
+    // 二级页返回栈（栈顶 = 当前页，空 = 主页）。打开二级页压栈，左上角返回与系统返回都弹回打开它的页面
+    // （如 关于 → 反馈问题，返回回到关于）；回主页某一栏的入口（PageJump）清空。规则见 SubNav。
+    var navStack by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.listSaver<List<String>, String>(save = { it }, restore = { it })) {
+        mutableStateOf(emptyList<String>())
+    }
+    // 从说明弹窗打开使用教程时要跳到的小节锚点（null = 从头看）
+    var manualJump by rememberSaveable { mutableStateOf<String?>(null) }
+    // 主页当前 tab 提到外层：进二级页再返回时 MainTabs 会重建，靠它回到原来的 tab
+    var mainPage by rememberSaveable { mutableStateOf(0) }
     val controller = remember(ui.mode, ui.monet, ui.key) { ui.controller() }
     OledTheme(controller, ui.oled) {
     // 按钮弹簧按压（Miuix 的 Button / TextButton / 可点卡片默认读 LocalIndication）+ 顶栏 / 底栏 / 侧栏样式
     val pressInd = rememberSpringPressIndication(MiuixTheme.colorScheme.onBackground.copy(alpha = 0.08f))
     val powerSave = com.taocrypt.micmask.ui2.chrome.rememberPowerSave()
-    val chrome = remember(ui.topbar, ui.nav, ui.rail, ui.squircle, ui.pback, ui.saveBlur, powerSave) { ui.chrome(powerSave) }
+    val chrome = remember(ui.topbar, ui.nav, ui.rail, ui.squircle, ui.saveBlur, powerSave) { ui.chrome(powerSave) }
     CompositionLocalProvider(LocalIndication provides pressInd, LocalChrome provides chrome,
         com.taocrypt.micmask.ui2.chrome.LocalChromeSquircle provides chrome.squircle,
         top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled provides chrome.squircle) {
@@ -243,64 +252,33 @@ fun V2App(vm: MainViewModel) {
         // toast 改由 MainViewModel 统一弹出（后台/悬浮窗也显示）
         LaunchedEffect(st.error) { st.error?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show(); vm.clearError() } }
 
-        var sub by rememberSaveable { mutableStateOf<String?>(null) }
-        // 从说明弹窗打开使用教程时要跳到的小节锚点（null = 从头看）
-        var manualJump by rememberSaveable { mutableStateOf<String?>(null) }
+        val sub: String? = navStack.lastOrNull()
+        fun openSub(p: String) { navStack = SubNav.push(navStack, p) }
+        // from：二级页自己的返回按钮传本页名；转场动画中退出的旧页面再点返回时（已不是栈顶）忽略，避免连退两层
+        fun goBack(from: String? = null) {
+            if (from != null && navStack.lastOrNull() != from) return
+            if (navStack.lastOrNull() == "manual") manualJump = null
+            navStack = SubNav.pop(navStack)
+        }
+        fun goHome() { if ("manual" in navStack) manualJump = null; navStack = emptyList() }
         val shared by com.taocrypt.micmask.SharedIn.uris.collectAsStateWithLifecycle()
         LaunchedEffect(shared) {
             if (shared.isEmpty()) return@LaunchedEffect
             val list = shared; com.taocrypt.micmask.SharedIn.uris.value = emptyList()
             val toSfx = com.taocrypt.micmask.SharedIn.toSfx; com.taocrypt.micmask.SharedIn.toSfx = false
-            vm.handleShared(list, toSfx)?.let { if (it == "@sfx") { sub = null; PageJump.go(2) } else sub = it }
+            vm.handleShared(list, toSfx)?.let { if (it == "@sfx") { goHome(); PageJump.go(2) } else openSub(it) }
         }
-        // 主页当前 tab 提到外层：进二级页再返回时 MainTabs 会重建，靠它回到原来的 tab
-        var mainPage by rememberSaveable { mutableStateOf(0) }
         LaunchedEffect(sub) { com.taocrypt.micmask.L.i("打开页面：${sub ?: "主页"}") }
-        // 返回目标：从「关于」打开的三页回「关于」，其他二级页回主页（与各页左上角返回按钮一致）
-        val goBack: () -> Unit = {
-            val p = sub
-            if (p == "manual") manualJump = null
-            sub = when (p) { "disclaimer", "refs", "mirrors" -> "about"; else -> null }
-        }
-        // uiround2 预测性返回：手势过程中当前二级页随进度缩小、向手势方向平移并圆角化；松手确认后接着走原来的右滑退出动画，
-        // 取消则弹回。外观里关闭「预测性返回」时退回普通返回（无动画）。Android 13 以下 / 三键导航没有进度事件，按下即返回。
-        val backScope = rememberCoroutineScope()
-        val backProg = remember { androidx.compose.animation.core.Animatable(0f) }
-        var backFrom by remember { mutableStateOf<String?>(null) }
-        var backEdge by remember { mutableIntStateOf(androidx.activity.BackEventCompat.EDGE_LEFT) }
-        val backGen = remember { intArrayOf(0) }
-        if (chrome.predictiveBack) {
-            androidx.activity.compose.PredictiveBackHandler(enabled = sub != null) { progress ->
-                val from = sub
-                val token = ++backGen[0]
-                try {
-                    progress.collect { e ->
-                        backFrom = from; backEdge = e.swipeEdge
-                        backProg.snapTo(e.progress.coerceIn(0f, 1f))
-                    }
-                    backFrom = from
-                    goBack()
-                    backScope.launch {
-                        kotlinx.coroutines.delay(450)
-                        if (backGen[0] == token) { backFrom = null; backProg.snapTo(0f) }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    backScope.launch {
-                        backProg.animateTo(0f, spring(dampingRatio = 0.9f, stiffness = 500f))
-                        if (backGen[0] == token) backFrom = null
-                    }
-                    throw e
-                }
-            }
-        } else BackHandler(enabled = sub != null) { goBack() }
-        val backShape = com.taocrypt.micmask.ui2.chrome.chromeShape(32.dp)
+        // 系统返回（手势 / 返回键）与各二级页左上角返回走同一个 goBack：弹回打开它的页面，栈空回主页
+        BackHandler(enabled = navStack.isNotEmpty()) { goBack() }
 
         LaunchedEffect(Unit) { vm.initFx() }
         // 子页面：从右侧推入 + 主页轻微后退变暗；返回时反向（仿 MIUI 页面转场）
         AnimatedContent(
-            targetState = sub,
+            targetState = navStack,
             transitionSpec = {
-                val forward = targetState != null
+                // 压栈（进入更深一层）= 前进动画，弹栈 / 回主页 = 返回动画
+                val forward = targetState.size > initialState.size
                 val dur = 380
                 val ease = CubicBezierEasing(0.2f, 0.9f, 0.1f, 1f)
                 if (forward) {
@@ -312,43 +290,33 @@ fun V2App(vm: MainViewModel) {
                 }.apply { targetContentZIndex = if (forward) 1f else 0f }
             },
             label = "sub",
-        ) { page ->
-            Box(Modifier.fillMaxSize()
-                .then(if (page != null && page == backFrom) Modifier.graphicsLayer {
-                    val p = backProg.value
-                    if (p > 0f) {
-                        val sc = 1f - 0.1f * p
-                        scaleX = sc; scaleY = sc
-                        translationX = (if (backEdge == androidx.activity.BackEventCompat.EDGE_RIGHT) -1f else 1f) * p * 24.dp.toPx()
-                        shape = backShape; clip = true
-                        shadowElevation = 16.dp.toPx() * p
-                    }
-                } else Modifier)
-                .background(MiuixTheme.colorScheme.background)) {
+        ) { stack ->
+            val page = stack.lastOrNull()
+            Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
                 when (page) {
-                    "tts" -> SubPage(tr("文字转语音"), { sub = null }, underScroll = true) { TtsPage(vm, st) }
-                    "file" -> SubPage(tr("文件变声"), { sub = null }, underScroll = true) { FilePage(vm, st) }
-                    "mv2extract" -> SubPage(tr("提取音色"), { sub = null }, underScroll = true) { Mv2ExtractPage(vm, st) }
-                    "whitelist" -> SubPage(tr("目标应用"), { sub = null }, underScroll = true) { WhitelistPage(vm) }
-                    "zygtargets" -> SubPage(tr("进程内供音目标应用"), { sub = null }, underScroll = true) { WhitelistPage(vm, zyg = true, restart = st.zygRestart) }
-                    "theme" -> SubPage(tr("外观"), { sub = null }, underScroll = true) { ThemePage(ui) }
-                    "about" -> SubPage(tr("关于"), { sub = null }, underScroll = true) { AboutPage(vm, { sub = "logs" }, { sub = "mirrors" }, { sub = "disclaimer" }, { sub = "refs" }, { sub = "privacy" }, { sub = "feedback" }) }
-                    "disclaimer" -> SubPage(tr("免责声明"), { sub = "about" }, underScroll = true) { DisclaimerPage() }
-                    "refs" -> SubPage(tr("参考项目"), { sub = "about" }, underScroll = true) { RefsPage() }
-                    "mirrors" -> SubPage(tr("下载镜像"), { sub = "about" }, underScroll = true) { com.taocrypt.micmask.update.MirrorPage() }
-                    "logs" -> SubPage(tr("日志"), { sub = null }, underScroll = true) { LogPage(vm) }
-                    "mim3" -> SubPage(tr("制作音效包"), { sub = null }, underScroll = true) { Mim3Page(vm, st) }
-                    "feedback" -> SubPage(tr("反馈问题"), { sub = null }, underScroll = true) { FeedbackPage(st.aiTier, st.speakerMode) }
-                    "privacy" -> SubPage(tr("隐私说明"), { sub = null }, underScroll = true) { PrivacyPage() }
-                    "manual" -> SubPage(tr("使用教程"), { sub = null; manualJump = null }, underScroll = true) { ManualPage(manualJump) }
-                    else -> MainTabs(vm, st, ui, mainPage, { mainPage = it }) { sub = it }
+                    "tts" -> SubPage(tr("文字转语音"), { goBack(page) }, underScroll = true) { TtsPage(vm, st) }
+                    "file" -> SubPage(tr("文件变声"), { goBack(page) }, underScroll = true) { FilePage(vm, st) }
+                    "mv2extract" -> SubPage(tr("提取音色"), { goBack(page) }, underScroll = true) { Mv2ExtractPage(vm, st) }
+                    "whitelist" -> SubPage(tr("目标应用"), { goBack(page) }, underScroll = true) { WhitelistPage(vm) }
+                    "zygtargets" -> SubPage(tr("进程内供音目标应用"), { goBack(page) }, underScroll = true) { WhitelistPage(vm, zyg = true, restart = st.zygRestart) }
+                    "theme" -> SubPage(tr("外观"), { goBack(page) }, underScroll = true) { ThemePage(ui) }
+                    "about" -> SubPage(tr("关于"), { goBack(page) }, underScroll = true) { AboutPage(vm, { openSub("logs") }, { openSub("mirrors") }, { openSub("disclaimer") }, { openSub("refs") }, { openSub("privacy") }, { openSub("feedback") }) }
+                    "disclaimer" -> SubPage(tr("免责声明"), { goBack(page) }, underScroll = true) { DisclaimerPage() }
+                    "refs" -> SubPage(tr("参考项目"), { goBack(page) }, underScroll = true) { RefsPage() }
+                    "mirrors" -> SubPage(tr("下载镜像"), { goBack(page) }, underScroll = true) { com.taocrypt.micmask.update.MirrorPage() }
+                    "logs" -> SubPage(tr("日志"), { goBack(page) }, underScroll = true) { LogPage(vm) }
+                    "mim3" -> SubPage(tr("制作音效包"), { goBack(page) }, underScroll = true) { Mim3Page(vm, st) }
+                    "feedback" -> SubPage(tr("反馈问题"), { goBack(page) }, underScroll = true) { FeedbackPage(st.aiTier, st.speakerMode) }
+                    "privacy" -> SubPage(tr("隐私说明"), { goBack(page) }, underScroll = true) { PrivacyPage() }
+                    "manual" -> SubPage(tr("使用教程"), { goBack(page) }, underScroll = true) { ManualPage(manualJump) }
+                    else -> MainTabs(vm, st, ui, mainPage, { mainPage = it }) { openSub(it) }
                 }
             }
         }
         com.taocrypt.micmask.update.UpdateDialog(st.liveOn)
         // round10：分享 / 打开方式进来的普通音频 → 选「文件变声 / 导入本地音频 / 加入音效包」
         if (st.shareAudioAsk.isNotEmpty()) {
-            fun go(r: String?) { r?.let { if (it == "@sfx") { sub = null; PageJump.go(2) } else sub = it } }
+            fun go(r: String?) { r?.let { if (it == "@sfx") { goHome(); PageJump.go(2) } else openSub(it) } }
             WindowDialog(show = true, title = tr("导入到 MicMask"), summary = tr("收到 {0} 个音频，要用来做什么？", st.shareAudioAsk.size),
                 onDismissRequest = { vm.shareAudioChoose(null) }) {
                 top.yukonga.miuix.kmp.basic.TextButton(tr("文件变声"), onClick = { go(vm.shareAudioChoose(true)) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -390,7 +358,7 @@ fun V2App(vm: MainViewModel) {
                 top.yukonga.miuix.kmp.basic.TextButton(tr("查看说明"), onClick = {
                     vm.dismissShellNoRoute()
                     manualJump = Md.slug(com.taocrypt.micmask.inject.ShellRouteGate.MANUAL_HEADING)
-                    sub = "manual"
+                    openSub("manual")
                 }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 if (vm.magiskAlphaRisk.value) MagiskAlphaWarning(Modifier.padding(top = 12.dp))
                 top.yukonga.miuix.kmp.basic.TextButton(tr("下载模块"), onClick = {
@@ -414,7 +382,7 @@ fun V2App(vm: MainViewModel) {
                     else tr("上次开机没有完成（卡在开机画面 45 秒以上，或系统进程反复重启），MicMask 模块已自动关闭「系统权限」和「进程内供音」，手机这次已正常开机。")) +
                     tr("\n\n时间：{0}\n原因猜测：{1}\n\n建议先导出日志反馈，再逐项恢复：每次只恢复一项并重启，能正常开机再恢复另一项。恢复后如果再开机失败，模块会再次自动关闭。恢复需要 ROOT 授权，重启手机后生效。", r.time.ifEmpty { "-" }, why),
                     fontSize = 14.sp)
-                top.yukonga.miuix.kmp.basic.TextButton(tr("导出日志反馈"), onClick = { vm.dismissModuleRescue(); sub = "logs" }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                top.yukonga.miuix.kmp.basic.TextButton(tr("导出日志反馈"), onClick = { vm.dismissModuleRescue(); openSub("logs") }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
                 top.yukonga.miuix.kmp.basic.TextButton(tr("只恢复系统权限"), onClick = { vm.restoreModule(com.taocrypt.micmask.inject.ModuleRescueInfo.Kind.PRIV) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 top.yukonga.miuix.kmp.basic.TextButton(tr("只恢复进程内供音"), onClick = { vm.restoreModule(com.taocrypt.micmask.inject.ModuleRescueInfo.Kind.ZYG) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -431,19 +399,19 @@ fun V2App(vm: MainViewModel) {
                 top.yukonga.miuix.kmp.basic.TextButton(tr("查看说明"), onClick = {
                     vm.dismissShizukuCompat()
                     manualJump = Md.slug(com.taocrypt.micmask.inject.ShizukuCompatGate.MANUAL_HEADING)
-                    sub = "manual"
+                    openSub("manual")
                 }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             }
         }
         // latency-help：「延迟太高？」自检弹窗（状态行按钮 / 反馈分流打开）
-        LatencyHelpDialog(vm, st) { sub = null; PageJump.go(1) }
+        LatencyHelpDialog(vm, st) { goHome(); PageJump.go(1) }
         // dl-net-hint：下载慢 / 中断网络说明；「打开模型仓库设置」= 设置栏并展开「模型仓库」
         // round5：MeanVC2 下载失败时的「手动导入」（编码器先走许可 / 本人同意弹窗）
         val mv2Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.mv2ImportFiles(uris) }
         var mv2ConsentAsk by remember { mutableStateOf(false) }
         DownloadNetHintDialog(openRepo = {
             ctx.getSharedPreferences("ui", 0).edit().putBoolean("fold_repo", false).apply()
-            sub = null; PageJump.go(3)
+            goHome(); PageJump.go(3)
         }, manualImport = { kind ->
             if (kind == com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER && !vm.mvxConsented()) mv2ConsentAsk = true
             else mv2Picker.launch(arrayOf("*/*"))
@@ -473,7 +441,7 @@ fun V2App(vm: MainViewModel) {
             WindowDialog(show = true, title = tr("MeanVC2 实时套装不完整"), onDismissRequest = { vm.dismissMv2Miss() }) {
                 Text(tr("当前选的是声纹音色，需要 MeanVC2 实时套装（约 74 MB）。这台手机上还缺：{0}\n\n可以从模型仓库下载（已下好的部分会保留），也可以去官网资源下载页下载「MeanVC2 基础模型」后手动导入（zip 或模型文件都行）。", st.mv2MissDialog.joinToString("、")), fontSize = 14.sp)
                 // alpha.12：下载改为跳到「提取音色」页再开始（进度显示在该页步骤行）；手动导入放资源页按钮下面
-                top.yukonga.miuix.kmp.basic.TextButton(tr("从模型仓库下载"), onClick = { vm.dismissMv2Miss(); sub = "mv2extract"; vm.mv2ModelDownload() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                top.yukonga.miuix.kmp.basic.TextButton(tr("从模型仓库下载"), onClick = { vm.dismissMv2Miss(); openSub("mv2extract"); vm.mv2ModelDownload() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
                 ResourcePageButtons(listOf(com.taocrypt.micmask.repo.ResourcePage.MV2_BASE), top = 8.dp)
                 top.yukonga.miuix.kmp.basic.TextButton(tr("手动导入"), onClick = { vm.dismissMv2Miss(); mv2Picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
@@ -572,22 +540,10 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
     // uiround2：省电模式关模糊时，底栏 / 侧栏 / 顶栏 / 下拉面板都不接 haze（退回半透明纯色）
     val blur = !chrome.blurOff
     val navItems = Tabs.map { ChromeNavItem(it.icon, it.title) }
-    // uiround2 OS3 动态背景：画在主页四栏后面（各页 Scaffold 底色改透明），随当前页内容上滑淡出。
-    // 动画只在 App 在前台（STARTED）、没有省电关模糊、系统没移除动画时播放；进二级页时主页不在组合里，自然停止
-    val bgOn = ui.bgfx
-    val lifeOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val lifeState by lifeOwner.lifecycle.currentStateFlow.collectAsState()   // 不能用 WithLifecycle：后台时它停止收集，状态会停在 STARTED
-    val animOff = com.taocrypt.micmask.ui2.chrome.rememberAnimationsOff()
-    val bgPlay = bgOn && lifeState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && !chrome.blurOff && !animOff
-    val bgFade = remember { androidx.compose.runtime.mutableStateListOf(*Array(Tabs.size) { 0f }) }
-    val bgDark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     Scaffold(
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
     ) { _ ->
         Box(Modifier.fillMaxSize().yieldEdgeToSystemBack()) {
-            if (bgOn) com.taocrypt.micmask.ui2.chrome.Os3Background(Modifier.fillMaxSize(), playing = bgPlay, dark = bgDark, pad = isWideScreen(),
-                base = MiuixTheme.colorScheme.surface,
-                alpha = { 1f - bgFade.getOrElse(pager.currentPage) { 0f } })
             HorizontalPager(pager, Modifier.fillMaxSize()
                 .then(if (wide) Modifier.padding(start = ChromeNavDefaults.RailReserved) else Modifier)
                 .then(if (floating) Modifier.layerBackdrop(backdrop) else Modifier)
@@ -596,13 +552,7 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                 val sb = MiuixScrollBehavior()
                 val listState = androidx.compose.foundation.lazy.rememberLazyListState()
                 val pageHaze = rememberHazeState()
-                // 动态背景随本页滚动淡出：滚过约 240dp 完全消失
-                val fadePx = with(androidx.compose.ui.platform.LocalDensity.current) { 240.dp.toPx() }
-                if (bgOn) LaunchedEffect(listState) {
-                    snapshotFlow { if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / fadePx).coerceIn(0f, 1f) }
-                        .collect { bgFade[page] = it }
-                }
-                Scaffold(containerColor = if (bgOn) Color.Transparent else MiuixTheme.colorScheme.surface, modifier = Modifier.graphicsLayer {
+                Scaffold(modifier = Modifier.graphicsLayer {
                         // 翻页时：离开的页轻微缩小、变淡，进来的页反向，减少「硬切」感
                         val off = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
                         alpha = 1f - off * 0.35f
@@ -611,7 +561,7 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                     }, topBar = {
                         if (chrome.topBar) ChromeTopBar(title = TabTitles[page], hazeState = if (blur) pageHaze else null, scrollBehavior = sb, large = true,
                             contentScrolled = { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 })
-                        else TopAppBar(title = TabTitles[page], scrollBehavior = sb, color = if (bgOn) Color.Transparent else MiuixTheme.colorScheme.surface)
+                        else TopAppBar(title = TabTitles[page], scrollBehavior = sb)
                     },
                     contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0)) { pad ->
                     val bottom = if (wide) 24.dp else 100.dp
@@ -786,9 +736,13 @@ private fun HeroCard(vm: MainViewModel, st: UiState, mode: Int) {
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .pointerInput(Unit) { detectTapGestures(onTap = { open = !open }, onLongPress = { peek = true }) }.padding(vertical = 2.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(perfText, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = fg, fontWeight = FontWeight.Medium)
-                        FoldArrow(open, fg, Modifier.padding(start = 4.dp), size = 18.dp)
-                        Spacer(Modifier.weight(1f))
+                        // uiround3：uiround2 改成「文字 weight(fill=false) + 箭头 + Spacer weight」后两个权重平分剩余宽度，文字只拿到一半而折成两行。
+                        // 改为文字与箭头放进同一个占满剩余宽度的 Row：文字单行（放不下省略），箭头固定 16dp 紧跟文字末尾
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Text(perfText, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = fg, fontWeight = FontWeight.Medium,
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            FoldArrow(open, fg, Modifier.padding(start = 2.dp), size = 16.dp)
+                        }
                         Text(tr("延迟太高？"), fontSize = 12.sp, color = fg2, maxLines = 1,
                             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { LatencyHelpUi.open() }.padding(horizontal = 6.dp, vertical = 2.dp))
                     }
@@ -2653,7 +2607,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     item { SmallTitle(tr("其他")) }
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            ArrowPreference(title = tr("外观"), summary = tr("深浅色、莫奈取色、底栏样式、动态背景"), onClick = { open("theme") })
+            ArrowPreference(title = tr("外观"), summary = tr("深浅色、莫奈取色、底栏样式"), onClick = { open("theme") })
             ArrowPreference(title = tr("日志"), summary = tr("查看、筛选、导出日志"), onClick = { open("logs") })
             ArrowPreference(title = tr("音频还原"), summary = tr("应用没声音时点这里还原"), onClick = { vm.repairAudio() })
             ArrowPreference(title = tr("停止注入"), summary = tr("变声停不下来时点这里"), onClick = { vm.forceStopInjectors() })
@@ -2865,28 +2819,19 @@ private fun ThemePage(ui: UiPrefs) {
             SwitchPreference(checked = ui.rail, onCheckedChange = { ui.rail = it; ui.save() }, title = tr("宽屏侧栏"),
                 summary = tr("平板、折叠屏展开或横屏等宽屏时，用左侧柔光玻璃侧栏代替底栏"))
         }
-        SmallTitle(tr("背景与形状"))
+        SmallTitle(tr("形状"))
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            SwitchPreference(checked = ui.bgfx, onCheckedChange = { ui.bgfx = it; ui.save() }, title = tr("动态背景"),
-                summary = if (ChromeCaps.dynamicBg) tr("主页顶部仿 HyperOS 3 的流动彩色渐变，随内容上滑淡出；App 在后台、进入二级页、省电模式或系统移除动画时停止播放")
-                else tr("主页顶部仿 HyperOS 3 的彩色渐变；Android 13 以下为静态渐变，不会流动"))
             SwitchPreference(checked = ui.squircle, onCheckedChange = { ui.squircle = it; ui.save() }, title = tr("连续曲率圆角"),
                 summary = tr("卡片、按钮、弹窗、下拉面板等改用连续曲率（超椭圆）圆角，转角过渡更柔和；关闭后为普通圆角"))
-        }
-        SmallTitle(tr("手势"))
-        Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            SwitchPreference(checked = ui.pback, onCheckedChange = { ui.pback = it; ui.save() }, title = tr("预测性返回"),
-                summary = if (android.os.Build.VERSION.SDK_INT >= 34) tr("用返回手势离开二级页时，页面先随手指缩小、平移，松手才返回；关闭后为普通返回（无动画）")
-                else tr("用返回手势离开二级页时，页面先随手指缩小、平移，松手才返回（需要 Android 14 及以上的手势导航，本机按下返回即直接返回）；关闭后为普通返回（无动画）"))
         }
         SmallTitle(tr("省电"))
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
             val ps = com.taocrypt.micmask.ui2.chrome.rememberPowerSave()
             SwitchPreference(checked = ui.saveBlur, onCheckedChange = { ui.saveBlur = it; ui.save() }, title = tr("省电模式时关闭模糊"),
-                summary = tr("系统开启省电模式时，顶栏模糊、底栏玻璃与下拉面板改为半透明纯色，并暂停动态背景动画") +
+                summary = tr("系统开启省电模式时，顶栏模糊、底栏玻璃与下拉面板改为半透明纯色") +
                     if (ps) tr("（当前已处于省电模式）") else "")
         }
-        Text(tr("回退规则：液态玻璃需要 Android 13 及以上，更低版本只能用柔光玻璃。柔光玻璃、模糊顶栏和下拉选择面板在 Android 12 及以上是实时模糊，Android 12 以下改为半透明底色。动态背景在 Android 13 以下为静态渐变。主页左右边缘的系统返回手势区域内不会触发翻页。"),
+        Text(tr("回退规则：液态玻璃需要 Android 13 及以上，更低版本只能用柔光玻璃。柔光玻璃、模糊顶栏和下拉选择面板在 Android 12 及以上是实时模糊，Android 12 以下改为半透明底色。主页左右边缘的系统返回手势区域内不会触发翻页。"),
             fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp).navigationBarsPadding())
     }
 }

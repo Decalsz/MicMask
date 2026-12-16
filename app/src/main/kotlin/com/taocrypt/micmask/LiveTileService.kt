@@ -10,7 +10,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
 /**
- * uiround2：快捷设置磁贴「实时变声」——点一下开 / 关实时变声，磁贴亮暗随变声状态同步。
+ * uiround2：快捷设置磁贴（uiround3：名称改为「MicMask」，两种语言一致不翻译；图标改用 App 图标的单色剪影 ic_notify，与通知栏小图标同一份，系统按亮暗着色）——点一下开 / 关实时变声，磁贴亮暗随变声状态同步。
  *
  * - 关：直接复用 MainViewModel.toggleLive()（App 进程里没有界面时退回 MicInjector.stopLive + LiveService.stop），停止不需要前台权限。
  * - 开：Android 12+ 不允许后台启动前台服务、Android 14 起麦克风类前台服务还要求在前台时启动，所以统一经 MainActivity：
@@ -70,10 +70,10 @@ class LiveTileService : TileService() {
         runCatching { I18n.init(applicationContext) }
         val on = liveNow()
         t.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        t.label = tr("实时变声")
-        t.icon = Icon.createWithResource(this, R.drawable.ic_qs_mic)
+        t.label = "MicMask"
+        t.icon = Icon.createWithResource(this, R.drawable.ic_notify)
         if (Build.VERSION.SDK_INT >= 29) t.subtitle = if (on) tr("变声中") else tr("已关闭")
-        t.contentDescription = tr("实时变声") + "，" + (if (on) tr("变声中") else tr("已关闭"))
+        t.contentDescription = "MicMask，" + (if (on) tr("变声中") else tr("已关闭"))
         runCatching { t.updateTile() }
     }
 }

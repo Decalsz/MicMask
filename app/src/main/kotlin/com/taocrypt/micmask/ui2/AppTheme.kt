@@ -33,12 +33,14 @@ internal fun micMaskThemeController(mode: Int, monet: Boolean, key: Int): ThemeC
 internal fun OledTheme(controller: ThemeController, oled: Boolean, content: @Composable () -> Unit) {
     MiuixTheme(controller = controller) {
         val base = MiuixTheme.colorScheme
-        if (oled && base.background.luminance() < 0.5f) {
-            val black = Color.Black
-            MiuixTheme(colors = base.copy(background = black, surface = black, surfaceVariant = black,
-                surfaceContainer = Color(0xFF121212), surfaceContainerHigh = Color(0xFF1A1A1A),
-                surfaceContainerHighest = Color(0xFF222222)), content = content)
-        } else content()
+        // uiround3：原来「纯黑且深色」时把 content 包进内层 MiuixTheme、否则直接 content()——两个分支是不同的调用位置，
+        // 深浅色 / 纯黑一切换，整个界面子树被销毁重建，rememberSaveable（当前二级页、tab、滚动位置）全部丢失而退回主页。
+        // 改为始终套同一个内层 MiuixTheme，只换颜色（colors 版 MiuixTheme 只覆盖颜色 / 字体 / 按压 / 回弹，与外层取值相同），组合结构不变。
+        val black = Color.Black
+        val colors = if (oled && base.background.luminance() < 0.5f) base.copy(background = black, surface = black, surfaceVariant = black,
+            surfaceContainer = Color(0xFF121212), surfaceContainerHigh = Color(0xFF1A1A1A),
+            surfaceContainerHighest = Color(0xFF222222)) else base
+        MiuixTheme(colors = colors, content = content)
     }
 }
 

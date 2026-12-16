@@ -136,12 +136,11 @@ object AboutLinks {
         tr("系统权限与注入") to listOf(
             Triple("Shizuku", tr("免 Root 获取 shell 权限，注入麦克风"), "https://github.com/RikkaApps/Shizuku"),
         ),
-        // uiround2：组内顺序 Haze → Miuix → NetPilot → MiuixExample
+        // 组内顺序 Haze → Miuix → NetPilot（uiround3：随 OS3 动态背景删除移除 MiuixExample）
         tr("界面组件") to listOf(
             Triple("Haze", tr("柔光玻璃、模糊顶栏与下拉面板的背景模糊（Apache-2.0）"), "https://github.com/chrisbanes/haze"),
             Triple("Miuix", tr("界面组件库；连续曲率圆角用其 miuix-squircle（Apache-2.0）"), "https://github.com/compose-miuix-ui/miuix"),
             Triple("NetPilot", tr("模糊顶栏、玻璃返回按钮、柔光玻璃底栏、宽屏侧栏、下拉弹窗、按钮弹簧动画与省电时关闭模糊的设计参考（Apache-2.0）"), "https://github.com/katiusu/NetPilot"),
-            Triple("MiuixExample", tr("OS3 动态背景（着色器与配色预设改编，原文件标注 Apache-2.0）、连续曲率圆角与翻页手势让位的参考（Unlicense）"), "https://github.com/katiusu/MiuixExample"),
         ),
     )
     val REFS get() = REF_GROUPS.flatMap { it.second }

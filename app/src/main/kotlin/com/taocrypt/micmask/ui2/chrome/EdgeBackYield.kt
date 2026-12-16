@@ -1,5 +1,5 @@
 // MicMask 翻页手势让位：主页横向翻页（HorizontalPager）在屏幕左右边缘的系统返回手势区域内不抢横向拖动，
-// 让系统返回手势（及预测性返回）先拿到。思路参考 katiusu/MiuixExample（Unlicense）ui/util/PagerSwipeOverride.kt 与
+// 让系统返回手势先拿到。思路参考 katiusu/MiuixExample（Unlicense）ui/util/PagerSwipeOverride.kt 与
 // miuix PagerGestureUtils 的「在 Initial 阶段先判定手势归属」，实现为 MicMask 自写（GPL-3.0）：
 // 按下点落在 WindowInsets.systemGestures 的左 / 右区内时，本次手势里以横向为主的移动在 Initial 阶段被消费，
 // Pager 的拖动检测看到已消费事件即放弃；纵向为主的移动（列表滚动）不受影响，点按也不受影响。

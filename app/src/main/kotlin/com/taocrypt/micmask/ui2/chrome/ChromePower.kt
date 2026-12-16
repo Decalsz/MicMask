@@ -1,4 +1,4 @@
-// MicMask：系统省电模式感知 + 系统「动画时长缩放」读取（外观「省电模式时关闭模糊」、OS3 动态背景、展开 / 收起动画共用）。
+// MicMask：系统省电模式感知 + 系统「动画时长缩放」读取（外观「省电模式时关闭模糊」、展开 / 收起动画共用）。
 // 思路参考 katiusu/NetPilot（Apache-2.0）的 core/PowerSaveWatcher.kt：进程内只注册一次 ACTION_POWER_SAVE_MODE_CHANGED，
 // 各处读同一份状态。本文件为 MicMask 自写（改为 StateFlow，Compose 可直接订阅），GPL-3.0。
 package com.taocrypt.micmask.ui2.chrome
@@ -37,7 +37,7 @@ object PowerSave {
                     val v = read(app)
                     if (v != _on.value) {
                         _on.value = v
-                        runCatching { com.taocrypt.micmask.L.i(if (v) "系统省电模式：开（按外观设置关闭模糊 / 动态背景动画）" else "系统省电模式：关") }
+                        runCatching { com.taocrypt.micmask.L.i(if (v) "系统省电模式：开（按外观设置关闭模糊）" else "系统省电模式：关") }
                     }
                 }
             }, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -63,7 +63,7 @@ fun animatorScale(ctx: Context): Float = runCatching {
     Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
 }.getOrDefault(1f)
 
-/** 系统是否关闭了动画（时长缩放为 0）。Compose 动画本身也跟随这个缩放，这里用来直接跳过展开 / 收起的过渡与动态背景 */
+/** 系统是否关闭了动画（时长缩放为 0）。Compose 动画本身也跟随这个缩放，这里用来直接跳过展开 / 收起的过渡 */
 @Composable
 fun rememberAnimationsOff(): Boolean {
     val ctx = LocalContext.current

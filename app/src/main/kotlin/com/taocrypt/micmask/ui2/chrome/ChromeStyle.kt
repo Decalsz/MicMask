@@ -12,7 +12,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
  * @param rail 宽屏时用左侧侧栏代替底栏（默认开）
  * @param blurOff 当前是否因省电模式关闭模糊（外观「省电模式时关闭模糊」开着且系统处于省电模式）：顶栏 / 底栏 / 侧栏 / 下拉面板退回半透明纯色，液态玻璃退回柔光样式的纯色底栏
  * @param squircle 连续曲率圆角（默认开）
- * @param predictiveBack 预测性返回动画（默认开）
  */
 @Immutable
 data class ChromeStyle(
@@ -21,7 +20,6 @@ data class ChromeStyle(
     val rail: Boolean = true,
     val blurOff: Boolean = false,
     val squircle: Boolean = true,
-    val predictiveBack: Boolean = true,
 ) {
     /** 实际是否用柔光玻璃底栏（液态玻璃不可用或省电关模糊时自动回退） */
     val useSoftGlass: Boolean get() = navStyle != NAV_LIQUID || !ChromeCaps.liquidGlass || blurOff
@@ -40,9 +38,6 @@ object ChromeCaps {
 
     /** 柔光玻璃与模糊顶栏的实时模糊（haze 走 RenderEffect）需要 Android 12（API 31）及以上；更低版本是半透明底色 */
     val realBlur: Boolean get() = Build.VERSION.SDK_INT >= 31
-
-    /** OS3 动态背景的流动着色器（AGSL RuntimeShader）需要 Android 13 及以上；更低版本是静态渐变 */
-    val dynamicBg: Boolean get() = Build.VERSION.SDK_INT >= 33
 }
 
 val LocalChrome = staticCompositionLocalOf { ChromeStyle() }
