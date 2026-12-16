@@ -2249,7 +2249,7 @@
   "MeanVC2 实时套装不完整": "MeanVC2 real-time kit incomplete",
   "当前选的是声纹音色，需要 MeanVC2 实时套装（约 74 MB）。这台手机上还缺：{0}\n\n可以从模型仓库下载（已下好的部分会保留），也可以去官网资源下载页下载「MeanVC2 基础模型」后手动导入（zip 或模型文件都行）。": "The selected voice is a voiceprint voice and needs the MeanVC2 real-time kit (about 74 MB). This phone is missing: {0}\n\nDownload it from the model repository (finished parts are kept), or get \"MeanVC2 base models\" from the Resources page on the website and import it manually (zip or model files).",
   "从模型仓库下载": "Download from repository",
-  "当前声纹音色还缺 MeanVC2 实时套装，暂时用不了：到「提取音色模型」页下载或手动导入，或去官网资源下载页下载「MeanVC2 基础模型」。": "The current voiceprint voice is missing the MeanVC2 real-time kit and can't be used yet: download or import it on the \"Extract voice model\" page, or get \"MeanVC2 base models\" from the Resources page on the website.",
+  "当前声纹音色还缺 MeanVC2 实时套装，暂时用不了：到「提取音色」页下载或手动导入，或去官网资源下载页下载「MeanVC2 基础模型」。": "The current voiceprint voice is missing the MeanVC2 real-time kit and can't be used yet: download or import it on the \"Extract voice\" page, or get \"MeanVC2 base models\" from the Resources page on the website.",
   "顶栏": "Top bar",
   "模糊顶栏": "Blurred top bar",
   "顶栏透明，内容滚到顶栏下方时渐进模糊；二级页左上角改为圆形玻璃返回按钮": "Transparent top bar with a progressive blur when content scrolls under it; sub-pages get a round glass back button in the top-left corner",
