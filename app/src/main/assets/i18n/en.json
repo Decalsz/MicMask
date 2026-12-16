@@ -2137,7 +2137,7 @@
   "已下载（{0}），MeanVC2 音色实时变声和试听都用它": "Downloaded ({0}). Used for live voice changing and previews with MeanVC2 voices",
   "未下载：用 MeanVC2 音色实时变声或试听前需要从已添加的模型仓库下载": "Not downloaded: download from your added model repository before live voice changing or previewing with MeanVC2 voices",
   "删除 MeanVC2 模型": "Delete MeanVC2 models",
-  "可以去官网资源下载页下载「{0}」，下好后回来再选。": "You can download \"{0}\" from the resources page on our website, then come back and pick it.",
+  "可以去官网资源下载页下载「{0}」，也可以去腾讯频道的「素材分享」板块找，下好后回来再选。": "You can download \"{0}\" from the resources page on our website, or look in the \"素材分享\" (Material Sharing) section of our QQ Channel, then come back and pick it.",
   "没有想导入的模型？": "No model to import?",
   "没有想导入的音效包？": "No sound pack to import?",
   "没有想提取音色的音频？": "No audio to extract a voice from?",
