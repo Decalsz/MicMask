@@ -95,6 +95,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -448,7 +449,7 @@ fun V2App(vm: MainViewModel) {
         // alpha.11：声纹音色开始变声前发现 MeanVC2 实时套装不全
         if (st.mv2MissDialog.isNotEmpty() && !st.importing) {
             WindowDialog(show = true, title = tr("MeanVC2 实时套装不完整"), onDismissRequest = { vm.dismissMv2Miss() }) {
-                Text(tr("当前选的是声纹音色，需要 MeanVC2 实时套装（约 74 MB）。这台手机上还缺：{0}\n\n可以从模型仓库下载（已下好的部分会保留），也可以去官网资源下载页下载「MeanVC2 基础模型」后手动导入（zip 或模型文件都行）。", st.mv2MissDialog.joinToString("、")), fontSize = 14.sp)
+                Text(redArg(tr("当前选的是声纹音色，需要 MeanVC2 实时套装（约 74 MB）。这台手机上还缺：{0}\n\n可以从模型仓库下载（已下好的部分会保留），也可以去官网资源下载页下载「MeanVC2 基础模型」后手动导入（zip 或模型文件都行）。", RED_MARK), st.mv2MissDialog.joinToString("、")), fontSize = 14.sp)
                 // alpha.12：下载改为跳到「提取音色」页再开始（进度显示在该页步骤行）；手动导入放资源页按钮下面
                 top.yukonga.miuix.kmp.basic.TextButton(tr("从模型仓库下载"), onClick = { vm.dismissMv2Miss(); openSub("mv2extract"); vm.mv2ModelDownload() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
@@ -461,7 +462,7 @@ fun V2App(vm: MainViewModel) {
             WindowDialog(show = true, title = tr("还缺基础模型"), onDismissRequest = { vm.dismissBaseDialog() }) {
                 // 用户 12-16 23:59：写明具体缺哪个
                 val baseMiss = remember(st.baseMissDialog, st.modelItems) { vm.baseMissingFiles() }
-                Text(tr("RVC 音色要用到基础模型 HuBERT 和 RMVPE，这台手机上还缺：{0}\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。",
+                Text(redArg(tr("RVC 音色要用到基础模型 HuBERT 和 RMVPE，这台手机上还缺：{0}\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。", RED_MARK),
                     baseMiss.joinToString("、").ifEmpty { "HuBERT、RMVPE" }), fontSize = 14.sp)
                 // round6：也可以手动下载基础模型后导入（round8：改为官网资源下载页 #rvc-base，自动滚动高亮）
                 Text(tr("也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后点「手动导入」选这些文件（可多选）。"), fontSize = 13.sp,
@@ -517,6 +518,22 @@ private val TabTitles get() = listOf(tr("变声"), tr("传音"), tr("语音"), t
  * 用户 12-16 23:15：「打开模型仓库设置」→ 设置栏自动滚到「模型仓库」、展开并高亮一下。
  * [go] 记目标并递增 [req]；设置栏列表处理完把 [done] 设为 req；[flash] 非空时对应分组闪一下背景。
  */
+/** 用户 12-17 00:43：缺的模型名标红 */
+private const val RED_MARK = "\u0001"
+
+/** [full] = tr(zh, RED_MARK)；把 RED_MARK 处换成 [arg] 并标 error 色加粗（译文里没有占位时追加在末尾不标色） */
+@Composable
+private fun redArg(full: String, arg: String): androidx.compose.ui.text.AnnotatedString {
+    val red = MiuixTheme.colorScheme.error
+    return androidx.compose.ui.text.buildAnnotatedString {
+        val k = full.indexOf(RED_MARK)
+        if (k < 0) { append(full); return@buildAnnotatedString }
+        append(full.substring(0, k))
+        withStyle(androidx.compose.ui.text.SpanStyle(color = red, fontWeight = FontWeight.SemiBold)) { append(arg) }
+        append(full.substring(k + RED_MARK.length))
+    }
+}
+
 internal object SettingsJump {
     val req = androidx.compose.runtime.mutableIntStateOf(0)
     var done = 0
