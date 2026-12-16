@@ -409,10 +409,15 @@ fun V2App(vm: MainViewModel) {
         LatencyHelpDialog(vm, st) { goHome(); PageJump.go(1) }
         // dl-net-hint：下载慢 / 中断网络说明；「打开模型仓库设置」= 设置栏并展开「模型仓库」
         // round5：MeanVC2 下载失败时的「手动导入」（编码器先走许可 / 本人同意弹窗）
-        val mv2Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.mv2ImportFiles(uris) }
+        // 用户 12-16 23:37：「还缺基础模型」「MeanVC2 实时套装不完整」点手动导入却没选文件 → 再弹「没有想导入的模型？」指向资源下载页
+        var baseNoPick by remember { mutableStateOf("") }
+        val mv2Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) vm.mv2ImportFiles(uris) else baseNoPick = com.taocrypt.micmask.repo.ResourcePage.MV2_BASE
+        }
+        if (baseNoPick.isNotEmpty()) NoPickDialog(tr("没有想导入的模型？"), baseNoPick) { baseNoPick = "" }
         var mv2ConsentAsk by remember { mutableStateOf(false) }
         // 用户 12-16 23:36：「还缺基础模型」弹窗加「手动导入」（直接选 HuBERT / RMVPE 等文件，可多选）
-        val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.importModelFiles(uris) }
+        val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.importModelFiles(uris) else baseNoPick = com.taocrypt.micmask.repo.ResourcePage.RVC_BASE }
         DownloadNetHintDialog(openRepo = {
             ctx.getSharedPreferences("ui", 0).edit().putBoolean("fold_repo", false).apply()
             SettingsJump.go("repo"); goHome(); PageJump.go(3)
