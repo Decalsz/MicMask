@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.absoluteValue
@@ -596,7 +597,7 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                             runCatching { listState.animateScrollToItem(idx) }
                             SettingsJump.flash.value = t
                             runCatching { com.taocrypt.micmask.L.i("设置栏：定位到 $t") }
-                            kotlinx.coroutines.delay(2200)
+                            kotlinx.coroutines.delay(3000)
                             if (SettingsJump.flash.value == t) SettingsJump.flash.value = ""
                         }
                     }
@@ -2634,20 +2635,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         var f by rememberFold("repo")
         val flashOn = SettingsJump.flash.value == "repo"
         LaunchedEffect(flashOn) { if (flashOn) f = false }
-        // 高亮：主色淡底闪两下后淡出
-        val hl = remember { androidx.compose.animation.core.Animatable(0f) }
-        LaunchedEffect(flashOn) {
-            if (!flashOn) return@LaunchedEffect
-            repeat(2) {
-                hl.animateTo(1f, androidx.compose.animation.core.tween(260))
-                hl.animateTo(0.35f, androidx.compose.animation.core.tween(320))
-            }
-            hl.animateTo(1f, androidx.compose.animation.core.tween(220))
-            kotlinx.coroutines.delay(500)
-            hl.animateTo(0f, androidx.compose.animation.core.tween(700))
-        }
-        val hlColor = MiuixTheme.colorScheme.primary
-        Column(Modifier.clip(RoundedCornerShape(20.dp)).background(hlColor.copy(alpha = 0.16f * hl.value))) {
+        Column {
             FoldTitle("repo", tr("模型仓库"), tr("{0}/{1} 个启用", st.repos.count { it.on }, st.repos.size), f) { f = it }
             FoldContent(!f) { RepoSetting(vm, st) }
         }
@@ -2684,6 +2672,21 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
     var editing by remember { mutableStateOf<String?>(null) }
     // 添加 / 改成官方仓库（地址含 Taocrypt/MicMask）后弹一次说明
     var officialNote by remember { mutableStateOf(false) }
+    // 用户 12-16 23:35：从「打开模型仓库设置」跳来时，只在「添加仓库」按钮上闪烁描边高亮（先确保按钮滚进可见区）
+    val addBiv = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val hl = remember { androidx.compose.animation.core.Animatable(0f) }
+    val hlColor = MiuixTheme.colorScheme.primary
+    val flashOn = SettingsJump.flash.value == "repo"
+    LaunchedEffect(flashOn) {
+        if (!flashOn) { if (hl.value > 0f) hl.animateTo(0f, androidx.compose.animation.core.tween(200)); return@LaunchedEffect }
+        kotlinx.coroutines.delay(280)
+        runCatching { addBiv.bringIntoView() }
+        repeat(3) {
+            hl.animateTo(1f, androidx.compose.animation.core.tween(240))
+            hl.animateTo(0.15f, androidx.compose.animation.core.tween(300))
+        }
+        hl.animateTo(0f, androidx.compose.animation.core.tween(300))
+    }
     Card(Modifier.fillMaxWidth().padding(PagePad)) {
         Column(Modifier.padding(vertical = 8.dp)) {
             if (st.repos.isEmpty()) Text(tr("还没有模型仓库。仓库为社区维护，请只添加你信任、有权使用的仓库。"),
@@ -2708,7 +2711,8 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
                 fontSize = 12.sp, color = Summary)
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(tr("刷新全部"), onClick = { vm.refreshRepo(com.taocrypt.micmask.repo.RepoRefreshGate.Kind.MANUAL) }, enabled = st.repos.any { it.on } && !st.repoLoading, modifier = Modifier.weight(1f))
-                TextButton(tr("添加仓库"), onClick = { editing = "" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                TextButton(tr("添加仓库"), onClick = { editing = "" }, modifier = Modifier.weight(1f).bringIntoViewRequester(addBiv)
+                    .border(2.dp, hlColor.copy(alpha = hl.value), RoundedCornerShape(16.dp)), colors = ButtonDefaults.textButtonColorsPrimary())
             }
             if (st.repoMsg.isNotBlank()) Text(st.repoMsg, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             // 获取成功：醒目提示去 AI 变声页的「模型仓库」看音色，可一键跳过去
