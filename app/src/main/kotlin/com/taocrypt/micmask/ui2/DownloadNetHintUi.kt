@@ -87,7 +87,9 @@ internal fun NoPickDialog(title: String, anchor: String, onDismiss: () -> Unit) 
             runCatching { com.taocrypt.micmask.L.i("未选文件弹窗：去腾讯频道（$anchor）") }
             onDismiss(); openQqChannel(ctx)
         }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-        TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        // 用户 12-16 23:35：取消按钮着主色（与「知道了」一致）
+        TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            colors = ButtonDefaults.textButtonColorsPrimary())
     }
 }
 
