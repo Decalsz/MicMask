@@ -1,5 +1,6 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.foldContentSize
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.horizontalScroll
@@ -255,7 +256,7 @@ fun SponsorWall(header: @Composable () -> Unit = {}) {
         Collapsible(tr("当前 {0} 位 · 历史 {1} 位", cur.size, past.size)) {
             @Composable fun head(t: String) = Text(t, fontSize = 12.sp, color = summary, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp))
-            Column {
+            Column(Modifier.foldContentSize()) {
                 head(tr("当前赞助 {0}", cur.size))
                 if (cur.isEmpty()) Text(tr("暂时没有在期的赞助"), fontSize = 13.sp, color = summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 cur.forEachIndexed { i, s -> SponsorRow(i + 1, s) }

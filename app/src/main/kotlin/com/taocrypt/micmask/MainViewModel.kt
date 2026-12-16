@@ -380,6 +380,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 直接弹系统长 Toast（不走 state.toast：初始化期间别处整体 copy 状态可能把它覆盖掉，而提示只给一次）
             android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() }
         } }.onFailure { L.w("外部数据目录检查失败：${it.javaClass.simpleName}: ${it.message}") } }, "ext-dir-check").start()
+        // uiround2：快捷设置磁贴「实时变声」随变声开关同步亮暗
+        viewModelScope.launch {
+            var last: Boolean? = null
+            state.collect { st -> if (st.liveOn != last) { last = st.liveOn; LiveTileService.requestUpdate(ctx) } }
+        }
         // 传音：接收端注入沿用实时变声的目标应用与录音源
         com.taocrypt.micmask.link.LinkHub.init(ctx)
         com.taocrypt.micmask.link.LinkHub.vcEngineFactory = { linkVcEngine() }

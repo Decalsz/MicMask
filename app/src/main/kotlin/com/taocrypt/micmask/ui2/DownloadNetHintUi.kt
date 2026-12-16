@@ -56,19 +56,32 @@ internal fun rvcBaseReady(ctx: android.content.Context): Boolean =
 
 /** 「打开资源下载页」按钮：一个锚点一个按钮（两个时按钮写上资源名），区分不了入口时打开页面顶部 */
 @Composable
-internal fun ResourcePageButtons(anchors: List<String>, top: androidx.compose.ui.unit.Dp = 8.dp) {
+internal fun ResourcePageButtons(anchors: List<String>, top: androidx.compose.ui.unit.Dp = 8.dp, onOpen: () -> Unit = {}) {
     val ctx = LocalContext.current
     if (anchors.size <= 1) {
         val a = anchors.firstOrNull()
         TextButton(tr("打开资源下载页"), onClick = {
             runCatching { com.taocrypt.micmask.L.i("下载提示：打开资源下载页 ${a ?: "(顶部)"}") }
-            openUrl(ctx, ResourcePage.url(a))
+            openUrl(ctx, ResourcePage.url(a)); onOpen()
         }, modifier = Modifier.fillMaxWidth().padding(top = top))
     } else anchors.forEachIndexed { i, a ->
         TextButton(tr("打开资源下载页：{0}", resourceName(a)), onClick = {
             runCatching { com.taocrypt.micmask.L.i("下载提示：打开资源下载页 $a") }
-            openUrl(ctx, ResourcePage.url(a))
+            openUrl(ctx, ResourcePage.url(a)); onOpen()
         }, modifier = Modifier.fillMaxWidth().padding(top = if (i == 0) top else 8.dp))
+    }
+}
+
+/**
+ * nopick（用户 12-16 13:34）：点「导入模型 / 导入音效包 / 选择音频」进了系统文件选择器却什么都没选就返回时，
+ * 问一句是不是手上没有，并给一个跳官网资源页对应锚点的按钮（导入模型 → RVC 音色模型；音效包 → 音效包；提取音色选音频 → MeanVC2 音色模型）。
+ */
+@Composable
+internal fun NoPickDialog(title: String, anchor: String, onDismiss: () -> Unit) {
+    WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
+        Text(tr("可以去官网资源下载页下载「{0}」，下好后回来再选。", resourceName(anchor)), fontSize = 14.sp)
+        ResourcePageButtons(listOf(anchor), top = 12.dp, onOpen = onDismiss)
+        TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
     }
 }
 

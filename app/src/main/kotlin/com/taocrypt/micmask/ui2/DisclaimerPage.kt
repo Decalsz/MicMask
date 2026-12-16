@@ -30,6 +30,7 @@ fun DisclaimerPage() {
         tr("同意与更新") to tr("继续使用本软件，即表示你已阅读并同意以上内容。本声明可能随版本更新调整，以最新版本为准。"),
     )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         sections.forEach { (t, b) ->
             SmallTitle(t)
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {

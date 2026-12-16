@@ -1,6 +1,8 @@
 package com.taocrypt.micmask
 
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,6 +17,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 class MainActivity : ComponentActivity() {
 
     private var vmRef: MainViewModel? = null
+    /** uiround2：快捷设置磁贴请求开始变声（界面还没建好时先记下，ViewModel 就绪后执行） */
+    private var tileToggle = false
 
     /** 首帧画完前一直保留启动页，避免露出空白窗口 */
     @Volatile private var firstFrame = false
@@ -48,6 +52,7 @@ class MainActivity : ComponentActivity() {
             val vm: MainViewModel = viewModel()
             vmRef = vm
             com.taocrypt.micmask.ui2.V2App(vm)
+            LaunchedEffect(vm) { if (tileToggle) runTileToggle(vm) }
             LaunchedEffect(Unit) { withFrameNanos { }; firstFrame = true; CrashGuard.onFirstFrame(applicationContext) }
         }
         if (CrashGuard.safeMode) android.widget.Toast.makeText(this,
@@ -60,6 +65,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(i: android.content.Intent?) {
+        if (i?.getBooleanExtra(LiveTileService.EXTRA_TOGGLE, false) == true) {
+            i.removeExtra(LiveTileService.EXTRA_TOGGLE)
+            tileToggle = true
+            vmRef?.let { runTileToggle(it) }
+        }
         if (i?.getBooleanExtra("open_update", false) == true) com.taocrypt.micmask.update.Updater.dialog.value = true
         // 从 QQ/微信/文件管理器「分享」或「打开方式」进来（借鉴 mobile-rvc）：交给界面按扩展名分流
         val uris = when (i?.action) {
@@ -73,6 +83,25 @@ class MainActivity : ComponentActivity() {
             val toSfx = i?.component?.className?.endsWith(".SfxImport") == true
             L.i("收到分享/打开 ${uris.size} 个文件 type=${i?.type}${if (toSfx) "（导入音效包）" else ""}")
             SharedIn.toSfx = toSfx; SharedIn.uris.value = uris; i?.action = null
+        }
+    }
+
+    /**
+     * 磁贴「实时变声」开始：App 在前台，按「开始」按钮同样的 toggleLive() 启动（前台才能启动麦克风前台服务）。
+     * 1.5 秒后若已在变声、且没有弹出缺模型 / 权限说明，就把 App 退到后台回到原来的应用；否则留在 App 里给用户看提示。
+     */
+    private fun runTileToggle(vm: MainViewModel) {
+        if (!tileToggle) return
+        tileToggle = false
+        if (vm.state.value.liveOn || com.taocrypt.micmask.inject.MicInjector.liveOn) { LiveTileService.requestUpdate(this); return }
+        vm.toggleLive()
+        LiveTileService.requestUpdate(this)
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(1500)
+            val st = vm.state.value
+            val needUi = !st.liveOn || st.baseMissDialog || st.mv2MissDialog.isNotEmpty() || st.shellNoRouteAsk || st.shizukuCompatAsk
+            L.i("快捷设置磁贴：开始变声 ${if (st.liveOn) "已启动" else "未启动"}${if (needUi) "，停留在 App 显示提示" else "，退回原来的应用"}")
+            if (!needUi) moveTaskToBack(true)
         }
     }
 

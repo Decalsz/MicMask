@@ -68,13 +68,16 @@ internal fun Mv2ExtractPage(vm: MainViewModel, st: UiState) {
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.mvxRecord() else vm.toast(tr("没有麦克风权限，无法录音"))
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.mvxPickFile(uri) }
+    var audioNoPick by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) vm.mvxPickFile(uri) else audioNoPick = true }
+    if (audioNoPick) NoPickDialog(tr("没有想提取音色的音频？"), com.taocrypt.micmask.repo.ResourcePage.MV2_VOICE) { audioNoPick = false }
     // round5：MeanVC2 模型 / 说话人编码器手动导入（文件或 zip，可多选；按内置 size + sha256 校验）
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.mv2ImportFiles(uris) }
     /** 编码器手动导入：先走同一个许可 / 本人同意弹窗 */
     var importAsk by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(top = 12.dp, bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(Modifier.padding(16.dp)) {
                 Text(tr("提取音色（MeanVC2，实验）"), fontWeight = FontWeight.Medium)
@@ -157,7 +160,7 @@ internal fun Mv2ExtractPage(vm: MainViewModel, st: UiState) {
                     if (!encReady && !busy && !live) Text(tr("手动导入"), Modifier.clip(RoundedCornerShape(6.dp)).clickable {
                         if (vm.mvxConsented()) importPicker.launch(arrayOf("*/*")) else importAsk = true }.padding(vertical = 4.dp),
                         fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
-                    if (encReady && !busy) Text(tr("删除编码器"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { delAsk = true }.padding(vertical = 4.dp),
+                    if (encReady && !busy) Text(tr("删除说话人编码器"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { delAsk = true }.padding(vertical = 4.dp),
                         fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
                 }
             }
@@ -176,7 +179,7 @@ internal fun Mv2ExtractPage(vm: MainViewModel, st: UiState) {
                         fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
                     if (!mdlReady && !busy && !live) Text(tr("手动导入"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { importPicker.launch(arrayOf("*/*")) }.padding(vertical = 4.dp),
                         fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
-                    if (mdlReady && !busy && prevNow != 1) Text(tr("删除 MeanVC2 模型（{0}）", mdlSize), Modifier.clip(RoundedCornerShape(6.dp)).clickable { mdlDelAsk = true }.padding(vertical = 4.dp),
+                    if (mdlReady && !busy && prevNow != 1) Text(tr("删除 MeanVC2 模型"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { mdlDelAsk = true }.padding(vertical = 4.dp),
                         fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
                 }
             }

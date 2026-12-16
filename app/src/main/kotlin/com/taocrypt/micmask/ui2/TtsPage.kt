@@ -1,5 +1,6 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.FoldContent
 import com.taocrypt.micmask.tr
 
 import android.content.Context
@@ -112,6 +113,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
     var delOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         // ---- 模型状态 ----
         val dl = st.dlId == "tts"
         if (!st.ttsReady || dl) {
@@ -200,7 +202,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             SwitchPreference(checked = st.ttsAdvanced, onCheckedChange = { vm.setTtsAdvanced(it) }, title = tr("显示高级参数"),
                 summary = tr("不熟的话保持默认，默认值最稳"))
-            if (st.ttsAdvanced) {
+            FoldContent(st.ttsAdvanced) {
                 LabeledSlider(tr("采样温度"), "%.2f".format(st.ttsTemperature), tr("越低越稳但平，越高起伏越大也越易跑调"),
                     st.ttsTemperature, 0.1f..2f, 37) { vm.setTtsTemperature(it) }
                 LabeledSlider("Top-K", "${st.ttsTopK}", tr("每步只从概率最高的 K 个里挑"), st.ttsTopK.toFloat(), 1f..50f, 48) { vm.setTtsTopK(it.roundToInt()) }

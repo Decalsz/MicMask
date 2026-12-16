@@ -135,7 +135,7 @@ fun ManualPage(jump: String? = null) {
         } else openUrl(ctx, url)
     }
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp + com.taocrypt.micmask.ui2.chrome.LocalChromeTopInset.current, bottom = 32.dp)) {
         item(key = "status") {
             Text(when (net) {
                 0 -> tr("正在获取最新版…")

@@ -166,6 +166,18 @@
             android:name=".QuickRecService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaProjection" />
+        <!-- uiround2：快捷设置磁贴（uiround3 起名称「MicMask」、图标为 MicMask 标志单色矢量 ic_qs_micmask）：点一下开 / 关；开始时经 MainActivity 在前台启动（麦克风前台服务要求） -->
+        <service
+            android:name=".LiveTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_micmask"
+            android:label="MicMask"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
         <service
             android:name=".LiveService"
             android:exported="false"
