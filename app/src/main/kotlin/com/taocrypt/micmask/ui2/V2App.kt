@@ -110,6 +110,7 @@ import com.taocrypt.micmask.ui2.glass.FloatingBottomBar
 import com.taocrypt.micmask.ui2.glass.FloatingBottomBarItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.scrollBy
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
@@ -542,6 +543,14 @@ internal object SettingsJump {
     fun go(t: String) { target = t; req.intValue++ }
 }
 
+/** 用户 12-17 00:58：「已获取 N 个音色」的「去查看」跳到变声 › AI 变声后，自动滚到「模型仓库」标题并高亮 */
+internal object VoiceJump {
+    val req = androidx.compose.runtime.mutableIntStateOf(0)
+    var done = 0
+    val flash = androidx.compose.runtime.mutableStateOf(false)
+    fun go() { req.intValue++ }
+}
+
 internal object PageJump {
     val req = androidx.compose.runtime.mutableIntStateOf(0)
     @Volatile var page = 0
@@ -614,6 +623,27 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                     val done = remember { intArrayOf(req) }
                     LaunchedEffect(req) {
                         if (req != done[0]) { done[0] = req; listState.animateScrollToItem(0); resetGen[page]++ }
+                    }
+                    if (page == 0) {
+                        val vj = VoiceJump.req.intValue
+                        LaunchedEffect(vj) {
+                            if (vj == VoiceJump.done) return@LaunchedEffect
+                            VoiceJump.done = vj
+                            kotlinx.coroutines.withTimeoutOrNull(1500) { snapshotFlow { pager.currentPage == 0 && !pager.isScrollInProgress }.first { it } }
+                            kotlinx.coroutines.delay(150)
+                            // 列表项数随音色多少变化，没有固定下标：按 key 找「模型仓库」标题，看不到就一屏屏往下滚（最多 40 次）
+                            var found = false
+                            for (i in 0 until 40) {
+                                val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "repo_title" }
+                                if (hit != null) { runCatching { listState.animateScrollToItem(hit.index) }; found = true; break }
+                                if (!listState.canScrollForward) break
+                                val vp = listState.layoutInfo.viewportSize.height
+                                runCatching { listState.scrollBy(vp * 0.8f) }
+                                kotlinx.coroutines.delay(16)
+                            }
+                            runCatching { com.taocrypt.micmask.L.i("AI 变声：定位到模型仓库 found=$found") }
+                            if (found) VoiceJump.flash.value = true
+                        }
                     }
                     if (page == 3) {
                         val jr = SettingsJump.req.intValue
@@ -1637,8 +1667,27 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
         }
     }
     item { ImportRow(vm, st) }
-    item {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    item(key = "repo_title") {
+        // 「去查看」跳来时：标题行主色底闪三下 + 轻微放大（同「添加仓库」高亮）
+        val hl = remember { androidx.compose.animation.core.Animatable(0f) }
+        val pulse = remember { androidx.compose.animation.core.Animatable(1f) }
+        val hlColor = MiuixTheme.colorScheme.primary
+        val flashOn = VoiceJump.flash.value
+        LaunchedEffect(flashOn) {
+            if (!flashOn) return@LaunchedEffect
+            kotlinx.coroutines.delay(200)
+            repeat(3) {
+                kotlinx.coroutines.coroutineScope {
+                    launch { hl.animateTo(1f, androidx.compose.animation.core.tween(260)); hl.animateTo(0.2f, androidx.compose.animation.core.tween(340)) }
+                    launch { pulse.animateTo(1.03f, androidx.compose.animation.core.tween(260)); pulse.animateTo(1f, androidx.compose.animation.core.tween(340)) }
+                }
+            }
+            hl.animateTo(0f, androidx.compose.animation.core.tween(400))
+            VoiceJump.flash.value = false
+        }
+        Row(Modifier.graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
+            .clip(RoundedCornerShape(16.dp)).background(hlColor.copy(alpha = 0.30f * hl.value)),
+            verticalAlignment = Alignment.CenterVertically) {
             SmallTitle(tr("模型仓库"), Modifier.weight(1f))
             IconButton(onClick = { vm.refreshRepo(com.taocrypt.micmask.repo.RepoRefreshGate.Kind.MANUAL) }, enabled = !st.repoLoading, modifier = Modifier.padding(end = 12.dp)) {
                 Icon(MiuixIcons.Refresh, tr("刷新"))
@@ -2759,7 +2808,7 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("已获取 {0} 个音色，到「变声 → AI 变声」的「模型仓库」查看", st.repoDoneCount), Modifier.weight(1f),
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.primary)
-                Text(tr("去查看"), Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.setVoiceTab(0); PageJump.go(0) }
+                Text(tr("去查看"), Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.setVoiceTab(0); VoiceJump.go(); PageJump.go(0) }
                     .padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.primary)
             }
         }
