@@ -608,8 +608,6 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                             runCatching { listState.animateScrollToItem(idx) }
                             SettingsJump.flash.value = t
                             runCatching { com.taocrypt.micmask.L.i("设置栏：定位到 $t") }
-                            kotlinx.coroutines.delay(3000)
-                            if (SettingsJump.flash.value == t) SettingsJump.flash.value = ""
                         }
                     }
                     CompositionLocalProvider(LocalChromeHaze provides (if (!blur) null else if (chrome.topBar) pageHaze else if (!floating) navHaze else null)) {
@@ -2688,15 +2686,22 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
     val hl = remember { androidx.compose.animation.core.Animatable(0f) }
     val hlColor = MiuixTheme.colorScheme.primary
     val flashOn = SettingsJump.flash.value == "repo"
+    // 12-16 23:56 用户反馈看不到效果：改为按钮外包一层主色底 + 缩放脉冲（不依赖按钮自身绘制）；flash 由这里播完再清（不再由外层定时清，避免分组刚展开就被清掉）
+    val pulse = remember { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(flashOn) {
-        if (!flashOn) { if (hl.value > 0f) hl.animateTo(0f, androidx.compose.animation.core.tween(200)); return@LaunchedEffect }
-        kotlinx.coroutines.delay(280)
+        if (!flashOn) return@LaunchedEffect
+        runCatching { com.taocrypt.micmask.L.i("设置栏：添加仓库按钮高亮") }
+        kotlinx.coroutines.delay(350)
         runCatching { addBiv.bringIntoView() }
+        kotlinx.coroutines.delay(150)
         repeat(3) {
-            hl.animateTo(1f, androidx.compose.animation.core.tween(240))
-            hl.animateTo(0.15f, androidx.compose.animation.core.tween(300))
+            kotlinx.coroutines.coroutineScope {
+                launch { hl.animateTo(1f, androidx.compose.animation.core.tween(260)); hl.animateTo(0.2f, androidx.compose.animation.core.tween(340)) }
+                launch { pulse.animateTo(1.06f, androidx.compose.animation.core.tween(260)); pulse.animateTo(1f, androidx.compose.animation.core.tween(340)) }
+            }
         }
-        hl.animateTo(0f, androidx.compose.animation.core.tween(300))
+        hl.animateTo(0f, androidx.compose.animation.core.tween(400))
+        SettingsJump.flash.value = ""
     }
     Card(Modifier.fillMaxWidth().padding(PagePad)) {
         Column(Modifier.padding(vertical = 8.dp)) {
@@ -2720,10 +2725,13 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
             }
             Text(tr("长按 ⋮⋮ 震动后拖动排序，靠上的仓库优先；点一项可改备注名或删除。"), Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 fontSize = 12.sp, color = Summary)
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(tr("刷新全部"), onClick = { vm.refreshRepo(com.taocrypt.micmask.repo.RepoRefreshGate.Kind.MANUAL) }, enabled = st.repos.any { it.on } && !st.repoLoading, modifier = Modifier.weight(1f))
-                TextButton(tr("添加仓库"), onClick = { editing = "" }, modifier = Modifier.weight(1f).bringIntoViewRequester(addBiv)
-                    .border(2.dp, hlColor.copy(alpha = hl.value), RoundedCornerShape(16.dp)), colors = ButtonDefaults.textButtonColorsPrimary())
+                Box(Modifier.weight(1f).bringIntoViewRequester(addBiv)
+                    .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
+                    .clip(RoundedCornerShape(18.dp)).background(hlColor.copy(alpha = 0.45f * hl.value)).padding(3.dp)) {
+                    TextButton(tr("添加仓库"), onClick = { editing = "" }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
             }
             if (st.repoMsg.isNotBlank()) Text(st.repoMsg, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             // 获取成功：醒目提示去 AI 变声页的「模型仓库」看音色，可一键跳过去
