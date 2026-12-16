@@ -78,7 +78,9 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             vm.pickAudio(uri)
         }
     }
-    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importModelFiles(it) }
+    var modelNoPick by remember { mutableStateOf(false) }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.importModelFiles(it) else modelNoPick = true }
+    if (modelNoPick) NoPickDialog(tr("没有想导入的模型？"), com.taocrypt.micmask.repo.ResourcePage.RVC_VOICE) { modelNoPick = false }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.startRecording() else Toast.makeText(ctx, tr("没有麦克风权限，无法录音"), Toast.LENGTH_LONG).show()
     }

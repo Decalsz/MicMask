@@ -1571,9 +1571,11 @@ private fun AiHeader(vm: MainViewModel, st: UiState) {
 
 @Composable
 private fun ImportRow(vm: MainViewModel, st: UiState) {
+    var noPick by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) vm.importModelFiles(uris)
+        if (uris.isNotEmpty()) vm.importModelFiles(uris) else noPick = true
     }
+    if (noPick) NoPickDialog(tr("没有想导入的模型？"), com.taocrypt.micmask.repo.ResourcePage.RVC_VOICE) { noPick = false }
     Row(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(tr("导入模型"), onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f))
         st.benchDialog?.let { msg ->
@@ -1643,7 +1645,7 @@ private fun VoiceItem(vm: MainViewModel, st: UiState, v: String, handle: Modifie
                     }
                     // 大小：小于 1 MB 显示 KB（声纹音色 .emb 只有几 KB，以前按 %.1f MB 显示成 0.0 MB）
                     val size = remember(v, st.liveVoices) { com.taocrypt.micmask.SizeFmt.of(vm.voiceSizeBytes(v)) }
-                    Text("${if (compat) tr("兼容模式 · ") else ""}${if (pinned) tr("已置顶 · ") else ""}${if (v in st.voiceCfgs) tr("已配置 · ") else ""}$size", fontSize = 12.sp, color = Summary,
+                    Text("${if (compat) tr("兼容模式 · ") else ""}${if (v in st.voiceCfgs) tr("已配置 · ") else ""}$size", fontSize = 12.sp, color = Summary,
                         modifier = Modifier.weight(1f, fill = false), maxLines = 1, softWrap = false,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
@@ -2044,7 +2046,9 @@ private fun SfxTabs(vm: MainViewModel, st: UiState) {
 @Composable
 private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     LaunchedEffect(Unit) { vm.refreshSounds(); if (st.repoSounds.isEmpty() && st.repoUrl.isNotBlank() && !st.repoLoading) vm.refreshRepo() }
-    val fxPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.importSounds(uris, fx = true) }
+    var fxNoPick by remember { mutableStateOf(false) }
+    val fxPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.importSounds(uris, fx = true) else fxNoPick = true }
+    if (fxNoPick) NoPickDialog(tr("没有想导入的音效包？"), com.taocrypt.micmask.repo.ResourcePage.SOUNDPACK) { fxNoPick = false }
     val localPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.importSounds(uris, fx = false) }
     var pendingAdd by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     val addPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) pendingAdd = uris }
