@@ -65,6 +65,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -411,7 +412,7 @@ fun V2App(vm: MainViewModel) {
         var mv2ConsentAsk by remember { mutableStateOf(false) }
         DownloadNetHintDialog(openRepo = {
             ctx.getSharedPreferences("ui", 0).edit().putBoolean("fold_repo", false).apply()
-            goHome(); PageJump.go(3)
+            SettingsJump.go("repo"); goHome(); PageJump.go(3)
         }, manualImport = { kind ->
             if (kind == com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER && !vm.mvxConsented()) mv2ConsentAsk = true
             else mv2Picker.launch(arrayOf("*/*"))
@@ -497,6 +498,18 @@ private val Tabs get() = listOf(Tab(tr("变声"), MiuixIcons.Mic), Tab(tr("传�
 private val TabTitles get() = listOf(tr("变声"), tr("传音"), tr("语音"), tr("设置"))
 
 /** 请求主页切到某一页（[page]：0 变声 1 传音 2 语音（音效包）3 设置），请求号递增 */
+/**
+ * 用户 12-16 23:15：「打开模型仓库设置」→ 设置栏自动滚到「模型仓库」、展开并高亮一下。
+ * [go] 记目标并递增 [req]；设置栏列表处理完把 [done] 设为 req；[flash] 非空时对应分组闪一下背景。
+ */
+internal object SettingsJump {
+    val req = androidx.compose.runtime.mutableIntStateOf(0)
+    var done = 0
+    var target = ""
+    val flash = androidx.compose.runtime.mutableStateOf("")
+    fun go(t: String) { target = t; req.intValue++ }
+}
+
 internal object PageJump {
     val req = androidx.compose.runtime.mutableIntStateOf(0)
     @Volatile var page = 0
@@ -569,6 +582,23 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                     val done = remember { intArrayOf(req) }
                     LaunchedEffect(req) {
                         if (req != done[0]) { done[0] = req; listState.animateScrollToItem(0); resetGen[page]++ }
+                    }
+                    if (page == 3) {
+                        val jr = SettingsJump.req.intValue
+                        LaunchedEffect(jr) {
+                            if (jr == SettingsJump.done) return@LaunchedEffect
+                            SettingsJump.done = jr
+                            val t = SettingsJump.target
+                            val idx = SETTINGS_INDEX[t] ?: return@LaunchedEffect
+                            // 等翻到设置栏（最多 1.5 s），再滚到分组顶部并高亮
+                            kotlinx.coroutines.withTimeoutOrNull(1500) { snapshotFlow { pager.currentPage == 3 && !pager.isScrollInProgress }.first { it } }
+                            kotlinx.coroutines.delay(120)
+                            runCatching { listState.animateScrollToItem(idx) }
+                            SettingsJump.flash.value = t
+                            runCatching { com.taocrypt.micmask.L.i("设置栏：定位到 $t") }
+                            kotlinx.coroutines.delay(2200)
+                            if (SettingsJump.flash.value == t) SettingsJump.flash.value = ""
+                        }
                     }
                     CompositionLocalProvider(LocalChromeHaze provides (if (!blur) null else if (chrome.topBar) pageHaze else if (!floating) navHaze else null)) {
                     androidx.compose.runtime.key(resetGen[page]) {
@@ -2511,6 +2541,9 @@ private fun VpSuggestRow(vm: MainViewModel, st: UiState, gen: Int, thr: Float, a
     }
 }
 
+/** 设置栏分组在 LazyColumn 里的位置（[settingsPage] 增删 item 时同步改） */
+private val SETTINGS_INDEX = mapOf("repo" to 3)
+
 private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item {
         var f by rememberFold("voice")
@@ -2599,7 +2632,22 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     }
     item {
         var f by rememberFold("repo")
-        Column {
+        val flashOn = SettingsJump.flash.value == "repo"
+        LaunchedEffect(flashOn) { if (flashOn) f = false }
+        // 高亮：主色淡底闪两下后淡出
+        val hl = remember { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(flashOn) {
+            if (!flashOn) return@LaunchedEffect
+            repeat(2) {
+                hl.animateTo(1f, androidx.compose.animation.core.tween(260))
+                hl.animateTo(0.35f, androidx.compose.animation.core.tween(320))
+            }
+            hl.animateTo(1f, androidx.compose.animation.core.tween(220))
+            kotlinx.coroutines.delay(500)
+            hl.animateTo(0f, androidx.compose.animation.core.tween(700))
+        }
+        val hlColor = MiuixTheme.colorScheme.primary
+        Column(Modifier.clip(RoundedCornerShape(20.dp)).background(hlColor.copy(alpha = 0.16f * hl.value))) {
             FoldTitle("repo", tr("模型仓库"), tr("{0}/{1} 个启用", st.repos.count { it.on }, st.repos.size), f) { f = it }
             FoldContent(!f) { RepoSetting(vm, st) }
         }
