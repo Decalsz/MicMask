@@ -1523,6 +1523,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
      * [pcm48] 48 kHz mono；返回同采样率结果。需先 [load]。阻塞调用。
      */
     fun offline(pcm48: ShortArray, progress: (Float) -> Unit): ShortArray {
+        // 声纹音色（MeanVC2）：引擎不同，走 MeanVc2Live 的离线路径（以前直接落到 RVC 分支，报「缺流式合成器模型」）
+        mv2?.takeIf { it.loaded && mv2Voice }?.let { m -> check(!running) { "推理运行中不能录播转换" }; return m.offline(pcm48, semis, progress) }
         val tail = SR                                     // 末尾补 1 s 静音，把流水线里的块冲出来
         val total = pcm48.size + tail
         val out = java.io.ByteArrayOutputStream(total * 2)

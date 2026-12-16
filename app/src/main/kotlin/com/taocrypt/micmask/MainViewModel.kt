@@ -1015,7 +1015,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun linkVcEngine(): com.taocrypt.micmask.link.LinkHub.VcEngine? {
         val voice = ModelStore.currentVoice(ctx) ?: return null
         val tu = _state.value
-        val e = LiveRvc { canon -> ModelStore.locate(ctx, if (SynthNames.isCanon(canon)) ModelStore.voiceFile(voice, canon) else canon) }
+        val e = LiveRvc { canon -> ModelStore.engineLocate(ctx, voice, canon) }
         e.pickCache = File(ctx.filesDir, "pick_node_$voice.txt")
         e.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh); e.setVocoder(aiTuneVoc())
         e.indexRate = aiIndex(); e.protect = aiProtect(); e.rmsFollow = aiRms(); e.formant = aiFormant(); e.formantAlgo = aiFormantAlgo(); e.phaseLock = aiPhaseLock()
@@ -1152,7 +1152,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         clipEngine?.let { if (clipEngineVoice == voice && (it.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh) or it.setVocoder(aiTuneVoc()))) { it.release(); clipEngine = null } }
                         val e = clipEngine?.takeIf { clipEngineVoice == voice } ?: run {
                             clipEngine?.release()
-                            LiveRvc { canon -> ModelStore.locate(ctx, if (SynthNames.isCanon(canon)) ModelStore.voiceFile(voice, canon) else canon) }
+                            LiveRvc { canon -> ModelStore.engineLocate(ctx, voice, canon) }
                                 .also { it.pickCache = File(ctx.filesDir, "pick_clip_$voice.txt"); it.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh); it.setVocoder(aiTuneVoc()); clipEngine = it; clipEngineVoice = voice }
                         }
                         e.indexRate = aiIndex(); e.protect = aiProtect(); e.setVocoder(aiTuneVoc())

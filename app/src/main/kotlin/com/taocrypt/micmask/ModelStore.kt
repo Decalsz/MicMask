@@ -72,6 +72,15 @@ object ModelStore {
     val MV2_RE = Regex("^(.+?)_mv2\\.emb$")
     fun mv2Emb(v: String) = "${v}_mv2.emb"
     fun isMv2(ctx: Context, v: String) = locate(ctx, mv2Emb(v)) != null
+    /**
+     * App 进程内（录播转换、电脑联动）给 [LiveRvc] 的文件定位：标准名换成该音色的文件；
+     * shell 名 mv2_voice.emb 换成该音色的 <音色>_mv2.emb（RVC 音色没有这个文件，返回 null，引擎按 RVC 走）。
+     */
+    fun engineLocate(ctx: Context, voice: String, canon: String): File? = when {
+        canon == MeanVc2Stream.SHELL_EMB -> locate(ctx, mv2Emb(voice))
+        SynthNames.isCanon(canon) -> locate(ctx, voiceFile(voice, canon))
+        else -> locate(ctx, canon)
+    }
     /** 检索索引标准名 */
     const val LIVE_INDEX = "micmask_stream_index.bin"
     /** 默认音色 ID（也是手机上默认音色文件的前缀 atri48_stream_*；alias_ / bench_ 键、仓库清单都用它），不是标准名前缀 */
