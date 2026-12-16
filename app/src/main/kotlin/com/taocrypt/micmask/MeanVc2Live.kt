@@ -230,6 +230,38 @@ class MeanVc2Live(private val threads: Int) {
         }
     }
 
+    /**
+     * 录播转换（离线）：整段 48 kHz 一次喂完，不走门限 / 静音暂停 / 开播预缓冲，末尾补 1 s 静音把在途块冲出来。
+     * 流式输出与输入按样本对齐（热切换的丢弃逻辑同样以此为前提），所以直接截到输入长度。
+     */
+    fun offline(pcm48: ShortArray, semis: Float, progress: (Float) -> Unit): ShortArray {
+        val s = checkNotNull(stream) { "MeanVC2 未加载" }
+        check(!running) { "推理运行中不能录播转换" }
+        s.reset()
+        val down = Resample3.Down(); val up = Resample3.Up()
+        val ps = SolaPitchShifter(SR48).also { it.setSemis(semis) }
+        val total = pcm48.size + SR48
+        val out = FloatArray(total + SR48)
+        var w = 0; var pos = 0
+        val t0 = System.nanoTime()
+        while (pos < total) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val n = minOf(SR48 / 10, total - pos)
+            val x = FloatArray(n) { i -> val j = pos + i; if (j < pcm48.size) pcm48[j] / 32768f else 0f }
+            pos += n
+            val y16 = s.process(down.process(x))
+            if (y16.isNotEmpty()) {
+                val y = ps.process(up.process(y16))
+                val k = minOf(y.size, out.size - w)
+                System.arraycopy(y, 0, out, w, k); w += k
+            }
+            progress(pos.toFloat() / total)
+        }
+        s.reset()
+        L.i("MeanVC2 录播转换：输入 ${pcm48.size * 1000L / SR48}ms，输出 ${w * 1000L / SR48}ms，用时 ${(System.nanoTime() - t0) / 1_000_000}ms，音高偏移 $semis 半音")
+        return ShortArray(pcm48.size) { i -> if (i < w) (out[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() else 0 }
+    }
+
     fun stop() {
         if (!running) return
         running = false

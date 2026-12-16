@@ -79,9 +79,17 @@ internal fun ResourcePageButtons(anchors: List<String>, top: androidx.compose.ui
 @Composable
 internal fun NoPickDialog(title: String, anchor: String, onDismiss: () -> Unit) {
     WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
-        Text(tr("可以去官网资源下载页下载「{0}」，下好后回来再选。", resourceName(anchor)), fontSize = 14.sp)
+        // 用户 12-16 23:06：加「去腾讯频道」按钮，说明可以去频道的「素材分享」板块找
+        Text(tr("可以去官网资源下载页下载「{0}」，也可以去腾讯频道的「素材分享」板块找，下好后回来再选。", resourceName(anchor)), fontSize = 14.sp)
         ResourcePageButtons(listOf(anchor), top = 12.dp, onOpen = onDismiss)
-        TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        val ctx = LocalContext.current
+        TextButton(tr("去腾讯频道"), onClick = {
+            runCatching { com.taocrypt.micmask.L.i("未选文件弹窗：去腾讯频道（$anchor）") }
+            onDismiss(); openQqChannel(ctx)
+        }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+        // 用户 12-16 23:35：取消按钮着主色（与「知道了」一致）
+        TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            colors = ButtonDefaults.textButtonColorsPrimary())
     }
 }
 

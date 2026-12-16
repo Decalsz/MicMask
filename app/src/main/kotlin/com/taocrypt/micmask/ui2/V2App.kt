@@ -20,6 +20,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.absoluteValue
@@ -65,6 +66,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -93,6 +95,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -407,11 +410,18 @@ fun V2App(vm: MainViewModel) {
         LatencyHelpDialog(vm, st) { goHome(); PageJump.go(1) }
         // dl-net-hint：下载慢 / 中断网络说明；「打开模型仓库设置」= 设置栏并展开「模型仓库」
         // round5：MeanVC2 下载失败时的「手动导入」（编码器先走许可 / 本人同意弹窗）
-        val mv2Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.mv2ImportFiles(uris) }
+        // 用户 12-16 23:37：「还缺基础模型」「MeanVC2 实时套装不完整」点手动导入却没选文件 → 再弹「没有想导入的模型？」指向资源下载页
+        var baseNoPick by remember { mutableStateOf("") }
+        val mv2Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isNotEmpty()) vm.mv2ImportFiles(uris) else baseNoPick = com.taocrypt.micmask.repo.ResourcePage.MV2_BASE
+        }
+        if (baseNoPick.isNotEmpty()) NoPickDialog(tr("没有想导入的模型？"), baseNoPick) { baseNoPick = "" }
         var mv2ConsentAsk by remember { mutableStateOf(false) }
+        // 用户 12-16 23:36：「还缺基础模型」弹窗加「手动导入」（直接选 HuBERT / RMVPE 等文件，可多选）
+        val basePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) vm.importModelFiles(uris) else baseNoPick = com.taocrypt.micmask.repo.ResourcePage.RVC_BASE }
         DownloadNetHintDialog(openRepo = {
             ctx.getSharedPreferences("ui", 0).edit().putBoolean("fold_repo", false).apply()
-            goHome(); PageJump.go(3)
+            SettingsJump.go("repo"); goHome(); PageJump.go(3)
         }, manualImport = { kind ->
             if (kind == com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2_SPEAKER && !vm.mvxConsented()) mv2ConsentAsk = true
             else mv2Picker.launch(arrayOf("*/*"))
@@ -439,7 +449,7 @@ fun V2App(vm: MainViewModel) {
         // alpha.11：声纹音色开始变声前发现 MeanVC2 实时套装不全
         if (st.mv2MissDialog.isNotEmpty() && !st.importing) {
             WindowDialog(show = true, title = tr("MeanVC2 实时套装不完整"), onDismissRequest = { vm.dismissMv2Miss() }) {
-                Text(tr("当前选的是声纹音色，需要 MeanVC2 实时套装（约 74 MB）。这台手机上还缺：{0}\n\n可以从模型仓库下载（已下好的部分会保留），也可以去官网资源下载页下载「MeanVC2 基础模型」后手动导入（zip 或模型文件都行）。", st.mv2MissDialog.joinToString("、")), fontSize = 14.sp)
+                Text(redArg(tr("当前选的是声纹音色，需要 MeanVC2 实时套装（约 74 MB）。这台手机上还缺：{0}\n\n可以从模型仓库下载（已下好的部分会保留），也可以去官网资源下载页下载「MeanVC2 基础模型」后手动导入（zip 或模型文件都行）。", RED_MARK), st.mv2MissDialog.joinToString("、")), fontSize = 14.sp)
                 // alpha.12：下载改为跳到「提取音色」页再开始（进度显示在该页步骤行）；手动导入放资源页按钮下面
                 top.yukonga.miuix.kmp.basic.TextButton(tr("从模型仓库下载"), onClick = { vm.dismissMv2Miss(); openSub("mv2extract"); vm.mv2ModelDownload() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
                     colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
@@ -450,11 +460,18 @@ fun V2App(vm: MainViewModel) {
         }
         if (st.baseMissDialog && !st.importing) {
             WindowDialog(show = true, title = tr("还缺基础模型"), onDismissRequest = { vm.dismissBaseDialog() }) {
-                Text(tr("自己导入的音色也要用到基础模型（HuBERT 和 RMVPE），这台手机上还没有。\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。"), fontSize = 14.sp)
+                // 用户 12-16 23:59：写明具体缺哪个
+                val baseMiss = remember(st.baseMissDialog, st.modelItems) { vm.baseMissingFiles() }
+                Text(redArg(tr("RVC 音色要用到基础模型 HuBERT 和 RMVPE，这台手机上还缺：{0}\n\n请先到「设置 → 模型仓库」添加官方模型仓库，然后在 AI 变声页下载任意一个音色，基础模型会一起下好。之后你导入的音色就能用了。", RED_MARK),
+                    baseMiss.joinToString("、").ifEmpty { "HuBERT、RMVPE" }), fontSize = 14.sp)
                 // round6：也可以手动下载基础模型后导入（round8：改为官网资源下载页 #rvc-base，自动滚动高亮）
-                Text(tr("也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后回 App 用「导入模型」导入。"), fontSize = 13.sp,
+                Text(tr("也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后点「手动导入」选这些文件（可多选）。"), fontSize = 13.sp,
                     modifier = Modifier.padding(top = 8.dp))
                 ResourcePageButtons(listOf(com.taocrypt.micmask.repo.ResourcePage.RVC_BASE), top = 12.dp)
+                top.yukonga.miuix.kmp.basic.TextButton(tr("手动导入"), onClick = {
+                    runCatching { com.taocrypt.micmask.L.i("还缺基础模型弹窗：手动导入") }
+                    vm.dismissBaseDialog(); basePicker.launch(arrayOf("*/*"))
+                }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 top.yukonga.miuix.kmp.basic.TextButton(tr("知道了"), onClick = { vm.dismissBaseDialog() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
             }
@@ -497,6 +514,34 @@ private val Tabs get() = listOf(Tab(tr("变声"), MiuixIcons.Mic), Tab(tr("传�
 private val TabTitles get() = listOf(tr("变声"), tr("传音"), tr("语音"), tr("设置"))
 
 /** 请求主页切到某一页（[page]：0 变声 1 传音 2 语音（音效包）3 设置），请求号递增 */
+/**
+ * 用户 12-16 23:15：「打开模型仓库设置」→ 设置栏自动滚到「模型仓库」、展开并高亮一下。
+ * [go] 记目标并递增 [req]；设置栏列表处理完把 [done] 设为 req；[flash] 非空时对应分组闪一下背景。
+ */
+/** 用户 12-17 00:43：缺的模型名标红 */
+private const val RED_MARK = "\u0001"
+
+/** [full] = tr(zh, RED_MARK)；把 RED_MARK 处换成 [arg] 并标 error 色加粗（译文里没有占位时追加在末尾不标色） */
+@Composable
+private fun redArg(full: String, arg: String): androidx.compose.ui.text.AnnotatedString {
+    val red = MiuixTheme.colorScheme.error
+    return androidx.compose.ui.text.buildAnnotatedString {
+        val k = full.indexOf(RED_MARK)
+        if (k < 0) { append(full); return@buildAnnotatedString }
+        append(full.substring(0, k))
+        withStyle(androidx.compose.ui.text.SpanStyle(color = red, fontWeight = FontWeight.SemiBold)) { append(arg) }
+        append(full.substring(k + RED_MARK.length))
+    }
+}
+
+internal object SettingsJump {
+    val req = androidx.compose.runtime.mutableIntStateOf(0)
+    var done = 0
+    var target = ""
+    val flash = androidx.compose.runtime.mutableStateOf("")
+    fun go(t: String) { target = t; req.intValue++ }
+}
+
 internal object PageJump {
     val req = androidx.compose.runtime.mutableIntStateOf(0)
     @Volatile var page = 0
@@ -569,6 +614,21 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                     val done = remember { intArrayOf(req) }
                     LaunchedEffect(req) {
                         if (req != done[0]) { done[0] = req; listState.animateScrollToItem(0); resetGen[page]++ }
+                    }
+                    if (page == 3) {
+                        val jr = SettingsJump.req.intValue
+                        LaunchedEffect(jr) {
+                            if (jr == SettingsJump.done) return@LaunchedEffect
+                            SettingsJump.done = jr
+                            val t = SettingsJump.target
+                            val idx = SETTINGS_INDEX[t] ?: return@LaunchedEffect
+                            // 等翻到设置栏（最多 1.5 s），再滚到分组顶部并高亮
+                            kotlinx.coroutines.withTimeoutOrNull(1500) { snapshotFlow { pager.currentPage == 3 && !pager.isScrollInProgress }.first { it } }
+                            kotlinx.coroutines.delay(120)
+                            runCatching { listState.animateScrollToItem(idx) }
+                            SettingsJump.flash.value = t
+                            runCatching { com.taocrypt.micmask.L.i("设置栏：定位到 $t") }
+                        }
                     }
                     CompositionLocalProvider(LocalChromeHaze provides (if (!blur) null else if (chrome.topBar) pageHaze else if (!floating) navHaze else null)) {
                     androidx.compose.runtime.key(resetGen[page]) {
@@ -2511,6 +2571,9 @@ private fun VpSuggestRow(vm: MainViewModel, st: UiState, gen: Int, thr: Float, a
     }
 }
 
+/** 设置栏分组在 LazyColumn 里的位置（[settingsPage] 增删 item 时同步改） */
+private val SETTINGS_INDEX = mapOf("repo" to 3)
+
 private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item {
         var f by rememberFold("voice")
@@ -2599,6 +2662,8 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     }
     item {
         var f by rememberFold("repo")
+        val flashOn = SettingsJump.flash.value == "repo"
+        LaunchedEffect(flashOn) { if (flashOn) f = false }
         Column {
             FoldTitle("repo", tr("模型仓库"), tr("{0}/{1} 个启用", st.repos.count { it.on }, st.repos.size), f) { f = it }
             FoldContent(!f) { RepoSetting(vm, st) }
@@ -2636,6 +2701,28 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
     var editing by remember { mutableStateOf<String?>(null) }
     // 添加 / 改成官方仓库（地址含 Taocrypt/MicMask）后弹一次说明
     var officialNote by remember { mutableStateOf(false) }
+    // 用户 12-16 23:35：从「打开模型仓库设置」跳来时，只在「添加仓库」按钮上闪烁描边高亮（先确保按钮滚进可见区）
+    val addBiv = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val hl = remember { androidx.compose.animation.core.Animatable(0f) }
+    val hlColor = MiuixTheme.colorScheme.primary
+    val flashOn = SettingsJump.flash.value == "repo"
+    // 12-16 23:56 用户反馈看不到效果：改为按钮外包一层主色底 + 缩放脉冲（不依赖按钮自身绘制）；flash 由这里播完再清（不再由外层定时清，避免分组刚展开就被清掉）
+    val pulse = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(flashOn) {
+        if (!flashOn) return@LaunchedEffect
+        runCatching { com.taocrypt.micmask.L.i("设置栏：添加仓库按钮高亮") }
+        kotlinx.coroutines.delay(350)
+        runCatching { addBiv.bringIntoView() }
+        kotlinx.coroutines.delay(150)
+        repeat(3) {
+            kotlinx.coroutines.coroutineScope {
+                launch { hl.animateTo(1f, androidx.compose.animation.core.tween(260)); hl.animateTo(0.2f, androidx.compose.animation.core.tween(340)) }
+                launch { pulse.animateTo(1.06f, androidx.compose.animation.core.tween(260)); pulse.animateTo(1f, androidx.compose.animation.core.tween(340)) }
+            }
+        }
+        hl.animateTo(0f, androidx.compose.animation.core.tween(400))
+        SettingsJump.flash.value = ""
+    }
     Card(Modifier.fillMaxWidth().padding(PagePad)) {
         Column(Modifier.padding(vertical = 8.dp)) {
             if (st.repos.isEmpty()) Text(tr("还没有模型仓库。仓库为社区维护，请只添加你信任、有权使用的仓库。"),
@@ -2658,9 +2745,13 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
             }
             Text(tr("长按 ⋮⋮ 震动后拖动排序，靠上的仓库优先；点一项可改备注名或删除。"), Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 fontSize = 12.sp, color = Summary)
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(tr("刷新全部"), onClick = { vm.refreshRepo(com.taocrypt.micmask.repo.RepoRefreshGate.Kind.MANUAL) }, enabled = st.repos.any { it.on } && !st.repoLoading, modifier = Modifier.weight(1f))
-                TextButton(tr("添加仓库"), onClick = { editing = "" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                Box(Modifier.weight(1f).bringIntoViewRequester(addBiv)
+                    .graphicsLayer { scaleX = pulse.value; scaleY = pulse.value }
+                    .clip(RoundedCornerShape(18.dp)).background(hlColor.copy(alpha = 0.45f * hl.value)).padding(3.dp)) {
+                    TextButton(tr("添加仓库"), onClick = { editing = "" }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
             }
             if (st.repoMsg.isNotBlank()) Text(st.repoMsg, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             // 获取成功：醒目提示去 AI 变声页的「模型仓库」看音色，可一键跳过去

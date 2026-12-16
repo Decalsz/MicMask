@@ -1015,7 +1015,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun linkVcEngine(): com.taocrypt.micmask.link.LinkHub.VcEngine? {
         val voice = ModelStore.currentVoice(ctx) ?: return null
         val tu = _state.value
-        val e = LiveRvc { canon -> ModelStore.locate(ctx, if (SynthNames.isCanon(canon)) ModelStore.voiceFile(voice, canon) else canon) }
+        val e = LiveRvc { canon -> ModelStore.engineLocate(ctx, voice, canon) }
         e.pickCache = File(ctx.filesDir, "pick_node_$voice.txt")
         e.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh); e.setVocoder(aiTuneVoc())
         e.indexRate = aiIndex(); e.protect = aiProtect(); e.rmsFollow = aiRms(); e.formant = aiFormant(); e.formantAlgo = aiFormantAlgo(); e.phaseLock = aiPhaseLock()
@@ -1152,7 +1152,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         clipEngine?.let { if (clipEngineVoice == voice && (it.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh) or it.setVocoder(aiTuneVoc()))) { it.release(); clipEngine = null } }
                         val e = clipEngine?.takeIf { clipEngineVoice == voice } ?: run {
                             clipEngine?.release()
-                            LiveRvc { canon -> ModelStore.locate(ctx, if (SynthNames.isCanon(canon)) ModelStore.voiceFile(voice, canon) else canon) }
+                            LiveRvc { canon -> ModelStore.engineLocate(ctx, voice, canon) }
                                 .also { it.pickCache = File(ctx.filesDir, "pick_clip_$voice.txt"); it.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh); it.setVocoder(aiTuneVoc()); clipEngine = it; clipEngineVoice = voice }
                         }
                         e.indexRate = aiIndex(); e.protect = aiProtect(); e.setVocoder(aiTuneVoc())
@@ -1927,7 +1927,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else _state.value.copy(mv2MissDialog = miss)
         } else {
             if (!baseMissing()) return true
-            L.w("$why：RVC 音色，缺基础模型（HuBERT/RMVPE）")
+            L.w("$why：RVC 音色，缺基础模型 ${baseMissingFiles().joinToString()}")
             _state.value = if (start) _state.value.copy(liveOn = false, liveMsg = tr("缺基础模型：请先添加官方模型仓库并下载任意一个音色"), baseMissDialog = true)
                 else _state.value.copy(baseMissDialog = true)
         }
@@ -3101,6 +3101,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 性能测试：在本机实测各档合成器，选能稳定跑的最低延迟档，结果记住 */
     fun dismissBenchDialog() { _state.value = _state.value.copy(benchDialog = null) }
     fun baseMissing(): Boolean = ModelStore.locate(ctx, ModelStore.HUBERT) == null || ModelStore.locate(ctx, ModelStore.RMVPE) == null
+    /** 用户 12-16 23:59：「还缺基础模型」弹窗写明具体缺哪个——返回缺的文件，如「HuBERT（hubert_dyn8.onnx）」 */
+    fun baseMissingFiles(): List<String> = buildList {
+        if (ModelStore.locate(ctx, ModelStore.HUBERT) == null) add("HuBERT（${ModelStore.HUBERT}）")
+        if (ModelStore.locate(ctx, ModelStore.RMVPE) == null) add("RMVPE（${ModelStore.RMVPE}）")
+    }
     fun dismissBaseDialog() { _state.value = _state.value.copy(baseMissDialog = false) }
     /** alpha.10：安卓 13 以下 + Magisk Alpha（刷模块卡开机高发），下载模块提示里加醒目警告 */
     val magiskAlphaRisk = androidx.compose.runtime.mutableStateOf(false)
