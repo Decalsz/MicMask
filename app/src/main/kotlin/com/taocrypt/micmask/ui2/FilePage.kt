@@ -1,5 +1,6 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.FoldContent
 import com.taocrypt.micmask.tr
 
 import com.taocrypt.micmask.ModelStore
@@ -91,6 +92,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
     val wave by vm.srcWave.collectAsState()
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         // ---- 模型 ----
         SmallTitle(tr("句级模型"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
@@ -188,7 +190,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             SwitchPreference(checked = advOpen, onCheckedChange = { advOpen = it }, title = tr("显示高级参数"),
                 summary = tr("说话人 ID / 拼接重叠 / 推理线程，不熟的话保持默认"))
-            if (advOpen) {
+            FoldContent(advOpen) {
                 LabeledSlider(tr("说话人 ID"), "${st.sid}", tr("单人模型保持 0"), st.sid.toFloat(), 0f..108f, 107) { vm.setSid(it.roundToInt()) }
                 LabeledSlider(tr("拼接重叠"), tr("{0} 帧", st.overlap), tr("长音频分块拼接的平滑程度"), st.overlap.toFloat(), 0f..256f, 15) { vm.setOverlap(it.roundToInt()) }
                 LabeledSlider(tr("推理线程"), if (st.threads == 0) tr("自动") else "${st.threads}", tr("本机 {0} 核，0 = 自动；改后需重新加载", Runtime.getRuntime().availableProcessors()),

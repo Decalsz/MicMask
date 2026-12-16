@@ -65,6 +65,7 @@
         android:largeHeap="true"
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.MicMask">
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
         <!-- 传音扫码配对：zxing-android-embedded 的扫码界面默认锁横屏，改成跟随传感器（竖屏也能扫） -->
@@ -166,6 +167,18 @@
             android:name=".QuickRecService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaProjection" />
+        <!-- uiround2：快捷设置磁贴「实时变声」：点一下开 / 关；开始时经 MainActivity 在前台启动（麦克风前台服务要求） -->
+        <service
+            android:name=".LiveTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_mic"
+            android:label="@string/qs_live_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
         <service
             android:name=".LiveService"
             android:exported="false"

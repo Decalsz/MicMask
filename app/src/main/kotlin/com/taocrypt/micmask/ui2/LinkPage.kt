@@ -1,5 +1,7 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.FoldContent
+import com.taocrypt.micmask.ui2.chrome.FoldArrow
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -511,10 +513,11 @@ private fun LinkTailscaleSection() {
         Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
             SmallTitle(tr("远程连接"), Modifier.weight(1f))
             if (!open) Text((if (!ts.enabled) tr("已关") else if (ts.phase == LinkTailscale.RUNNING) tr("在线") else tr("已开")) + "  ", fontSize = 13.sp, color = summary, maxLines = 1)
-            Text(if (open) tr("收起 ▴") else tr("展开 ▾"), Modifier.padding(end = 28.dp), fontSize = 13.sp, color = summary)
+            Text(if (open) tr("收起") else tr("展开"), fontSize = 13.sp, color = summary)
+            FoldArrow(open, summary, Modifier.padding(start = 2.dp, end = 24.dp), size = 18.dp)
         }
-        if (open) TailscaleSetting()
-        else if (ts.notice.isNotEmpty()) Text(ts.notice, Modifier.padding(horizontal = 28.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.error)
+        FoldContent(open) { TailscaleSetting() }
+        FoldContent(!open && ts.notice.isNotEmpty()) { Text(ts.notice, Modifier.padding(horizontal = 28.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.error) }
     }
 }
 
@@ -536,9 +539,10 @@ private fun LinkAdvanced(st: UiState) {
             if (!open) Text(listOfNotNull(if (ls.auto) tr("自动连接开") else tr("自动连接关"), if (ls.proto == LinkHub.PROTO_MM) "MicMask" else "MicYou",
                 if (ls.vcNode && ls.proto == LinkHub.PROTO_MM) tr("为对方变声开") else null).joinToString(" · ") + "  ",
                 fontSize = 13.sp, color = summary, maxLines = 1)
-            Text(if (open) tr("收起 ▴") else tr("展开 ▾"), Modifier.padding(end = 28.dp), fontSize = 13.sp, color = summary)
+            Text(if (open) tr("收起") else tr("展开"), fontSize = 13.sp, color = summary)
+            FoldArrow(open, summary, Modifier.padding(start = 2.dp, end = 24.dp), size = 18.dp)
         }
-        if (open) Card(Modifier.fillMaxWidth().padding(LinkPad)) {
+        FoldContent(open) { Card(Modifier.fillMaxWidth().padding(LinkPad)) {
             SwitchPreference(checked = ls.auto, onCheckedChange = { LinkHub.setAuto(it) }, title = tr("自动连接"),
                 summary = tr("打开 App 时恢复接收、连上配对过的设备；断线后自动重连"))
             ArrowPreference(title = tr("本机名称"), summary = ls.name, onClick = { rename = true })
@@ -623,7 +627,7 @@ private fun LinkAdvanced(st: UiState) {
                     summary = tr("本机「接收」开着时，连上开着「为对方变声」的设备就请它替本机变声：发原声，传回的变声声音注入本机。关掉则只做普通收发"))
             }
             ArrowPreference(title = tr("使用说明"), summary = tr("电脑端、USB、跨网络（EasyTier / Tailscale）"), onClick = { help = true })
-        }
+        } }
     }
     if (rename) DeviceNameDialog { rename = false }
     if (help) WindowDialog(show = true, title = tr("使用说明"), onDismissRequest = { help = false }) {

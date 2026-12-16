@@ -216,7 +216,7 @@ fun SoftGlassRail(
         }
     }
     val ind = indicatorColor()
-    val shape = RoundedCornerShape(28.dp)
+    val shape = chromeShape(28.dp)   // uiround2：连续曲率圆角
     val ix = with(density) { 6.dp.toPx() }
     Column(
         modifier

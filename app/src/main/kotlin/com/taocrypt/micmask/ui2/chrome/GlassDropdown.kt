@@ -7,6 +7,8 @@
 package com.taocrypt.micmask.ui2.chrome
 
 import android.os.Build
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
@@ -19,8 +21,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +48,13 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -91,9 +97,11 @@ fun GlassDropdownPreference(
     modifier: Modifier = Modifier,
     summary: String? = null,
     enabled: Boolean = true,
+    itemEnabled: ((Int) -> Boolean)? = null,
     onSelectedIndexChange: ((Int) -> Unit)? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val view = LocalView.current
     val on = enabled && items.isNotEmpty()
     val actionColor = if (on) MiuixTheme.colorScheme.onSurfaceVariantActions else MiuixTheme.colorScheme.disabledOnSecondaryVariant
     Box(modifier) {
@@ -107,7 +115,7 @@ fun GlassDropdownPreference(
                 }
                 DropdownArrowEndAction(actionColor = actionColor)
             },
-            onClick = { if (on) expanded = true },
+            onClick = { if (on) { expanded = true; dropdownHaptic(view, open = true) } },
             holdDownState = expanded,
             enabled = on,
         )
@@ -115,13 +123,23 @@ fun GlassDropdownPreference(
             show = expanded && on,
             items = items,
             selectedIndex = selectedIndex,
+            itemEnabled = itemEnabled,
             onDismiss = { expanded = false },
             onSelect = { i ->
+                dropdownHaptic(view, open = false)
                 expanded = false
                 if (i != selectedIndex) onSelectedIndexChange?.invoke(i)
             },
         )
     }
+}
+
+/**
+ * 下拉的触感反馈（uiround2）：点开下拉 = CONTEXT_CLICK，点选项 = VIRTUAL_KEY（各版本都有、普遍有手感）。
+ * 走 View.performHapticFeedback 且不带 FLAG_IGNORE_GLOBAL_SETTING，系统「触摸反馈」关闭时不震。
+ */
+private fun dropdownHaptic(view: View, open: Boolean) {
+    runCatching { view.performHapticFeedback(if (open) HapticFeedbackConstants.CONTEXT_CLICK else HapticFeedbackConstants.VIRTUAL_KEY) }
 }
 
 /** 面板贴着锚点（所在行）的右上角弹出；放不下时上移，太高时可滚动 */
@@ -142,7 +160,7 @@ private class EndAnchoredProvider(private val margin: Int, private val pad: Int,
 }
 
 @Composable
-private fun GlassDropdownPopup(show: Boolean, items: List<String>, selectedIndex: Int, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+private fun GlassDropdownPopup(show: Boolean, items: List<String>, selectedIndex: Int, itemEnabled: ((Int) -> Boolean)?, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
     val state = remember { MutableTransitionState(false) }
     LaunchedEffect(show) { state.targetState = show }
     if (!show && !state.currentState && !state.targetState && state.isIdle) return
@@ -162,7 +180,7 @@ private fun GlassDropdownPopup(show: Boolean, items: List<String>, selectedIndex
     val maxW = (conf.screenWidthDp.dp - PanelMargin * 2).coerceAtLeast(180.dp)
     val maxH = with(density) { (conf.screenHeightDp.dp.roundToPx() - topLimit - bottomLimit).coerceAtLeast(160).toDp() }
     val haze = LocalChromeHaze.current
-    val shape = RoundedCornerShape(PanelCorner)
+    val shape = chromeShape(PanelCorner)
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Popup(popupPositionProvider = provider, onDismissRequest = onDismiss,
@@ -187,30 +205,50 @@ private fun GlassDropdownPopup(show: Boolean, items: List<String>, selectedIndex
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 8.dp),
             ) {
-                items.forEachIndexed { i, label -> DropdownRow(label, i == selectedIndex) { if (show) onSelect(i) } }
+                items.forEachIndexed { i, label ->
+                    val en = itemEnabled?.invoke(i) ?: true
+                    DropdownRow(label, i == selectedIndex, en) { if (show && en) onSelect(i) }
+                }
             }
         }
     }
 }
 
+/**
+ * 一行选项：文字 + 间距 + 勾选图标。用自定义 Layout 而不是 Row + weight：
+ * Row 的固有宽度会把带权重的子项按「最宽子项 × 总权重」放大（uiround2 修：声纹模式等下拉面板被撑到和卡片一样宽）。
+ * 这里固有宽度 = 文字单行宽 + 16dp 间距 + 20dp 图标（外加左右 20dp 内边距），面板再限制在 180dp～屏宽减边距；
+ * 超长文字才在面板最大宽度内换行。
+ */
 @Composable
-private fun DropdownRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DropdownRow(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val c = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
-    Row(
-        Modifier.fillMaxWidth()
+    val base = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface
+    val c = if (enabled) base else MiuixTheme.colorScheme.disabledOnSecondaryVariant
+    Layout(
+        content = {
+            Text(label, color = c, fontSize = 16.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                if (selected) Icon(MiuixIcons.Ok, null, tint = c, modifier = Modifier.size(20.dp))
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
             .heightIn(min = 52.dp)
-            .background(if (pressed) MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f) else androidx.compose.ui.graphics.Color.Transparent)
-            .clickable(src, indication = null, role = Role.RadioButton, onClick = onClick)
+            .background(if (pressed && enabled) MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f) else androidx.compose.ui.graphics.Color.Transparent)
+            .clickable(src, indication = null, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, Modifier.weight(1f, fill = false), color = c, fontSize = 16.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
-        Spacer(Modifier.widthIn(min = 16.dp).weight(1f))
-        Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-            if (selected) Icon(MiuixIcons.Ok, null, tint = c, modifier = Modifier.size(20.dp))
+    ) { ms, cs ->
+        val gap = 16.dp.roundToPx()
+        val icon = ms[1].measure(Constraints())
+        val textMax = if (cs.hasBoundedWidth) (cs.maxWidth - icon.width - gap).coerceAtLeast(0) else Constraints.Infinity
+        val text = ms[0].measure(Constraints(maxWidth = textMax))
+        val w = cs.constrainWidth(text.width + gap + icon.width)
+        val h = cs.constrainHeight(maxOf(text.height, icon.height))
+        layout(w, h) {
+            text.placeRelative(0, (h - text.height) / 2)
+            icon.placeRelative(w - icon.width, (h - icon.height) / 2)
         }
     }
 }

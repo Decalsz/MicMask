@@ -1,5 +1,7 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.FoldContent
+import com.taocrypt.micmask.ui2.chrome.FoldArrow
 import androidx.compose.ui.graphics.luminance
 import com.taocrypt.micmask.tr
 import com.taocrypt.micmask.QqLinks
@@ -134,10 +136,12 @@ object AboutLinks {
         tr("系统权限与注入") to listOf(
             Triple("Shizuku", tr("免 Root 获取 shell 权限，注入麦克风"), "https://github.com/RikkaApps/Shizuku"),
         ),
+        // uiround2：组内顺序 Haze → Miuix → NetPilot → MiuixExample
         tr("界面组件") to listOf(
-            Triple("Miuix", tr("界面组件库"), "https://github.com/compose-miuix-ui/miuix"),
-            Triple("NetPilot", tr("模糊顶栏、玻璃返回按钮、柔光玻璃底栏、宽屏侧栏、下拉弹窗与按钮弹簧动画的设计参考（Apache-2.0）"), "https://github.com/katiusu/NetPilot"),
             Triple("Haze", tr("柔光玻璃、模糊顶栏与下拉面板的背景模糊（Apache-2.0）"), "https://github.com/chrisbanes/haze"),
+            Triple("Miuix", tr("界面组件库；连续曲率圆角用其 miuix-squircle（Apache-2.0）"), "https://github.com/compose-miuix-ui/miuix"),
+            Triple("NetPilot", tr("模糊顶栏、玻璃返回按钮、柔光玻璃底栏、宽屏侧栏、下拉弹窗、按钮弹簧动画与省电时关闭模糊的设计参考（Apache-2.0）"), "https://github.com/katiusu/NetPilot"),
+            Triple("MiuixExample", tr("OS3 动态背景（着色器与配色预设改编，原文件标注 Apache-2.0）、连续曲率圆角与翻页手势让位的参考（Unlicense）"), "https://github.com/katiusu/MiuixExample"),
         ),
     )
     val REFS get() = REF_GROUPS.flatMap { it.second }
@@ -213,6 +217,7 @@ fun AboutPage(vm: MainViewModel, openLogs: () -> Unit, openMirrors: () -> Unit =
     if (boom > 0) Fireworks(boom) { boom = 0 }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         // ---- 头部 ----
         Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (icon != null) Image(icon, null, Modifier.size(88.dp).clip(RoundedCornerShape(22.dp))
@@ -327,19 +332,18 @@ private fun InfoRow(k: String, v: String) {
     }
 }
 
-/** 折叠卡片内容：头部一行摘要 + 展开/收起箭头，默认收起 */
+/** 折叠卡片内容：头部一行摘要 + 展开/收起箭头，默认收起（uiround2：改用公共 FoldContent / FoldArrow） */
 @Composable
 internal fun Collapsible(summary: String, content: @Composable () -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val rot by animateFloatAsState(if (open) 180f else 0f, label = "fold")
     Column {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(if (open) tr("收起") else summary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.weight(1f))
-            Text("⌄", fontSize = 18.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 8.dp).rotate(rot))
+            FoldArrow(open, MiuixTheme.colorScheme.onSurfaceVariantSummary, Modifier.padding(start = 8.dp))
         }
-        AnimatedVisibility(open) { Column(Modifier.padding(bottom = 8.dp)) { content() } }
+        FoldContent(open) { Column(Modifier.padding(bottom = 8.dp)) { content() } }
     }
 }
 

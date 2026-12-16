@@ -77,6 +77,7 @@ internal fun Mv2ExtractPage(vm: MainViewModel, st: UiState) {
     var importAsk by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(top = 12.dp, bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(Modifier.padding(16.dp)) {
                 Text(tr("提取音色（MeanVC2，实验）"), fontWeight = FontWeight.Medium)

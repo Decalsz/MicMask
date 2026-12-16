@@ -148,7 +148,10 @@ Grouped by function, most important first within each group (same as "About → 
 - [Shizuku](https://github.com/RikkaApps/Shizuku): shell permissions without root
 
 **UI components**
-- [Miuix](https://github.com/compose-miuix-ui/miuix): UI component library
+- [Haze](https://github.com/chrisbanes/haze): background blur for the soft glass bars, blurred top bar and dropdown panels (Apache-2.0)
+- [Miuix](https://github.com/compose-miuix-ui/miuix): UI component library; continuous-curvature corners use its miuix-squircle (Apache-2.0)
+- [NetPilot](https://github.com/katiusu/NetPilot): design reference for the blurred top bar, glass back button, soft-glass bottom bar, wide-screen rail, dropdowns, spring button animation and turning off blur in battery saver (Apache-2.0, some parameters adapted; see NOTICE.md)
+- [MiuixExample](https://github.com/katiusu/MiuixExample): OS3 dynamic background (shader and color presets adapted; the original files are marked Apache-2.0, see NOTICE.md), reference for continuous-curvature corners and yielding tab swipes to the back gesture (Unlicense)
 
 Upstream and third-party notices are in [NOTICE.md](NOTICE.md).
 

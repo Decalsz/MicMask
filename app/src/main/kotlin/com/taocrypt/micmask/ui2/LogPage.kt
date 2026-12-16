@@ -1,5 +1,6 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.foldContentSize
 import com.taocrypt.micmask.tr
 
 import android.content.ClipData
@@ -124,6 +125,8 @@ fun LogPage(vm: MainViewModel) {
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
 
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+        // 搜索与筛选固定在顶部，让出模糊顶栏的高度（日志列表在其下方滚动）
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         TextField(value = q, onValueChange = { q = it }, label = tr("搜索内容或线程"), singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
         // 级别：多选
@@ -165,8 +168,10 @@ fun LogPage(vm: MainViewModel) {
                                 onLongPress = { copy(ctx, e.line(), tr("这一条")) })
                         }
                         .padding(horizontal = 12.dp, vertical = 4.dp)) {
-                        Box(Modifier.padding(top = 3.dp).width(3.dp).height(if (open) 28.dp else 14.dp).clip(RoundedCornerShape(2.dp)).background(lvColor(e.level)))
-                        Column(Modifier.padding(start = 8.dp)) {
+                        // uiround2：展开 / 收起整条日志时色条长度与行高平滑过渡
+                        val barH by androidx.compose.animation.core.animateDpAsState(if (open) 28.dp else 14.dp, label = "logBar")
+                        Box(Modifier.padding(top = 3.dp).width(3.dp).height(barH).clip(RoundedCornerShape(2.dp)).background(lvColor(e.level)))
+                        Column(Modifier.padding(start = 8.dp).foldContentSize()) {
                             Text("${e.time.substring(6)}  ${e.level}  ${e.cat} · ${e.thread}", fontSize = 10.sp, color = summary,
                                 fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(e.msg, fontSize = 12.sp, fontFamily = FontFamily.Monospace, lineHeight = 16.sp,
