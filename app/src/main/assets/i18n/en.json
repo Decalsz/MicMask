@@ -2227,7 +2227,7 @@
   "去官网资源下载页按需要下载：RVC 基础模型 / 音色模型（AI 变声、文件变声）、MeanVC2 基础模型 / 音色模型、GPT-SoVITS 基础模型 / 音色模型（文字转语音）、音效包，下好后回 App 导入。": "Download what you need from the Downloads page on our website: RVC base / voice models (AI Voice, File Conversion), MeanVC2 base models / voices, GPT-SoVITS base models / voices (text-to-speech) and sound packs, then import them in the app.",
   "打开资源下载页": "Open Downloads page",
   "打开资源下载页：{0}": "Open Downloads page: {0}",
-  "也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后回 App 用「导入模型」导入。": "You can also download \"RVC base models\" (HuBERT, RMVPE, etc.) from the Downloads page on our website, then import them with \"Import model\".",
+  "也可以去官网资源下载页下载「RVC 基础模型」（HuBERT、RMVPE 等），下好后点「手动导入」选这些文件（可多选）。": "You can also download \"RVC base models\" (HuBERT, RMVPE, etc.) from the Downloads page on our website, then tap \"Manual import\" and pick those files (multiple allowed).",
   "声纹变声": "Voiceprint voice changing",
   "Google 端侧推理引擎（Apache-2.0），天玑 NPU 声码器（测试中）经它调用联发科 NPU": "Google's on-device inference engine (Apache-2.0); the Dimensity NPU vocoder (in testing) uses it to run on the MediaTek NPU",
   "点「仍然下载」后，在你关闭并重新打开 App 之前不会再提醒。": "After you tap \"Download anyway\", you won't be reminded again until you close and reopen the app.",
