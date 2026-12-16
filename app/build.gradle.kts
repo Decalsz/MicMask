@@ -130,6 +130,9 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-icons:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.4")
+    // 柔光玻璃底栏 / 宽屏侧栏 / 模糊顶栏 / 下拉面板的背景模糊（Apache-2.0）：Android 12+ 走 RenderEffect 真模糊，更低版本退化为半透明底色。
+    // 1.7.3 与 NetPilot 同版本；要求 Compose UI 1.12（miuix 0.9.4 已带）、Kotlin stdlib 2.3.20+、minSdk 23（本项目 26）。许可见 NOTICE.md
+    implementation("dev.chrisbanes.haze:haze:1.7.3")
     // 录音 / 合成两页要用到 Mic、Stop、GraphicEq 这些不在 icons-core 里的图标
     implementation("androidx.compose.material:material-icons-extended")
 

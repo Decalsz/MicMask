@@ -207,6 +207,17 @@ MicMask 改为：共享通道放在 `/dev/micmask`（专用 SELinux 类型 `micm
 
 ## 第三方组件 · 界面组件
 
+### 界面外壳：模糊顶栏、柔光玻璃底栏、宽屏侧栏、玻璃下拉选择、按钮弹簧（Apache-2.0，部分改编）
+
+`app/src/main/kotlin/com/taocrypt/micmask/ui2/chrome/` 下的文件为 MicMask 按以下项目的设计自行实现，其中少量参数与写法改编自 Apache-2.0 代码，各文件头部注明了出处：
+
+- 设计参考 [katiusu/NetPilot](https://github.com/katiusu/NetPilot)（Apache-2.0，© 2026 远方缘分的天空）：子页顶栏的模糊与左上角圆形玻璃返回按钮、「底栏样式 → 柔光玻璃」、「侧栏样式 → 左侧面板」、设置页下拉选择；宽屏判定条件（`shouldShowSplitPane`）取自其 `ui/util/BlurUtils.kt`。
+- NetPilot 的上述效果来自 [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix) 0.9.5 的 miuix-glass / miuix-ui（Apache-2.0，Copyright 2026 compose-miuix-ui contributors）。MicMask 仍使用 miuix 0.9.4，没有引入 miuix-glass；以下内容改编自其源码：顶栏底带透明度曲线与遮罩色阶、底带外延 10dp 与「前景先测、底带按前景高度铺开」的布局（`GlassTopAppBar.kt`）；弹簧「阻尼 + 响应时间 → 刚度」换算（`MiuixEasing.kt`）及指示器 / 按压 / 下拉弹窗各弹簧取值（`GlassMotion.kt`）；按压缩放公式（`GlassPress.kt`）；指示器左右两边分用前沿 / 后沿弹簧（`GlassNavigationBar.kt`）；下拉面板起始比例、淡入淡出时长与收起模糊（`GlassDropdownPopup.kt` / `GlassMotion.kt`）。
+
+### Haze（Apache-2.0）
+
+[chrisbanes/haze](https://github.com/chrisbanes/haze) `dev.chrisbanes.haze:haze:1.7.3`（Copyright 2024 Christopher Banes and the Haze project contributors）以 Maven 依赖引入，用于柔光玻璃底栏、宽屏侧栏、模糊顶栏和下拉面板的背景模糊（Android 12+ 为 RenderEffect 模糊，更低版本为半透明底色）。Apache-2.0 全文见 notices/Apache-2.0.txt。
+
 ### liquid-glass（MIT）
 
 官网赞赏墙弹幕的液态玻璃折射（`site/vendor/liquid-glass.js`）原样收录自
@@ -288,6 +299,9 @@ VB-CABLE A+B、C+D 不可分发，MicMask 不附带。VB-CABLE 不是 GPL 软件
 | AndroidX / Jetpack Compose | Apache-2.0 |
 | Miuix (compose-miuix-ui)：界面组件库；ui2/glass 液态玻璃组件基于其示例工程 | Apache-2.0 |
 | Kyant0/AndroidLiquidGlass（miuix 示例中液态玻璃效果的来源） | Apache-2.0 |
+| NetPilot（katiusu）：ui2/chrome 模糊顶栏、柔光玻璃底栏、宽屏侧栏、玻璃下拉选择的设计参考，宽屏判定条件 | Apache-2.0 |
+| Miuix 0.9.5 miuix-glass / miuix-ui（compose-miuix-ui）：ui2/chrome 中改编的底带曲线、弹簧参数、按压缩放公式等（见上文） | Apache-2.0 |
+| Haze `dev.chrisbanes.haze:haze:1.7.3`：背景模糊 | Apache-2.0 |
 | Compose Multiplatform（JetBrains）：电脑版界面框架 | Apache-2.0 |
 | 内置音效 app/src/main/assets/sfx | CC0 1.0 / 公有领域（见 sfx/LICENSES.md） |
 | Concentus `io.github.jaredmdobson:concentus:1.0.2`：「传音」MicMask 自有协议的 Opus 编解码（手机与电脑版共用） | BSD-3-Clause（libopus：Xiph.Org、Skype、CSIRO、Microsoft 等；全文见 notices/concentus-BSD-3.txt） |

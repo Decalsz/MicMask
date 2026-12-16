@@ -112,6 +112,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
     var delOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         // ---- 模型状态 ----
         val dl = st.dlId == "tts"
         if (!st.ttsReady || dl) {

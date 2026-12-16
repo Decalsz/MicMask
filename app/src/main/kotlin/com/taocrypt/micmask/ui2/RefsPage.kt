@@ -25,6 +25,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun RefsPage() {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(top = 4.dp, bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         // round6：按功能分组，每组一个小标题 + 卡片（分组与顺序见 AboutLinks.REF_GROUPS）
         AboutLinks.REF_GROUPS.forEach { (group, refs) ->
             SmallTitle(group)

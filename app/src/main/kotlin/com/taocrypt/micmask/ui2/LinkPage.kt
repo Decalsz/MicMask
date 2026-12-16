@@ -86,7 +86,7 @@ import top.yukonga.miuix.kmp.icon.extended.Phone
 import top.yukonga.miuix.kmp.icon.extended.ScreenMirroring
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import com.taocrypt.micmask.ui2.chrome.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
@@ -542,19 +542,19 @@ private fun LinkAdvanced(st: UiState) {
             SwitchPreference(checked = ls.auto, onCheckedChange = { LinkHub.setAuto(it) }, title = tr("自动连接"),
                 summary = tr("打开 App 时恢复接收、连上配对过的设备；断线后自动重连"))
             ArrowPreference(title = tr("本机名称"), summary = ls.name, onClick = { rename = true })
-            WindowDropdownPreference(items = listOf(tr("MicMask 自有（加密，推荐）"), tr("兼容 MicYou")), selectedIndex = ls.proto, title = tr("传输协议"),
+            GlassDropdownPreference(items = listOf(tr("MicMask 自有（加密，推荐）"), tr("兼容 MicYou")), selectedIndex = ls.proto, title = tr("传输协议"),
                 summary = if (busy) tr("收发进行中不能切换，先停止") else if (ls.proto == LinkHub.PROTO_MM) tr("与 MicMask 电脑版或另一台 MicMask 互传，加密") else tr("与 MicYou 电脑端互通，明文、只发 PCM"),
                 enabled = !busy, onSelectedIndexChange = { LinkHub.setProto(it) })
-            if (ls.proto == LinkHub.PROTO_MM) WindowDropdownPreference(items = listOf(tr("Opus（省流量、抗丢包）"), tr("PCM（USB / 热点直连）")), selectedIndex = codec, title = tr("编码偏好"),
+            if (ls.proto == LinkHub.PROTO_MM) GlassDropdownPreference(items = listOf(tr("Opus（省流量、抗丢包）"), tr("PCM（USB / 热点直连）")), selectedIndex = codec, title = tr("编码偏好"),
                 summary = (if (codec == 0) tr("约 45 kbps，丢包时能补回") else tr("约 800 kbps，无压缩，丢包只能跳过")) + tr("。本机接收时，对方按这里的编码发给本机；本机发送时，按接收方的设置发（如电脑版「接收编码」），不看这里") +
                     tr("。改了立即通知已连接的设备"),
                 onSelectedIndexChange = { codec = it; LinkHub.setCodecPref(it) })
             if (ls.proto == LinkHub.PROTO_MM) {
-                WindowDropdownPreference(items = listOf(tr("关"), tr("自动（远端回传优先，没有时听原声）"), tr("只听远端回传")), selectedIndex = ls.monMode, title = tr("传音耳返"),
+                GlassDropdownPreference(items = listOf(tr("关"), tr("自动（远端回传优先，没有时听原声）"), tr("只听远端回传")), selectedIndex = ls.monMode, title = tr("传音耳返"),
                     summary = tr("耳返放最终送进目标应用的那路：接收注入时放收到并注入的声音（例如电脑变声软件传回的）；只发送且本机在变声时放本机变声结果；只发送、没变声时请对方回传它收到的声音（低码率），都没有时可放本地原声（会标明是原声）。请戴耳机") +
                         if (ls.monSrc.isNotEmpty()) "\n" + tr("当前：{0}{1}", ls.monSrc, if (ls.monMs >= 0) tr(" · 延迟 {0} ms", ls.monMs) else "") else "",
                     onSelectedIndexChange = { LinkHub.setMonMode(it) })
-                if (ls.monMode != 0) WindowDropdownPreference(items = listOf(tr("原样"), "+6 dB", "+12 dB", "+18 dB"), selectedIndex = ls.monGain, title = tr("耳返音量"),
+                if (ls.monMode != 0) GlassDropdownPreference(items = listOf(tr("原样"), "+6 dB", "+12 dB", "+18 dB"), selectedIndex = ls.monGain, title = tr("耳返音量"),
                     summary = tr("对方传回的声音偏小时调大，只影响你自己听到的耳返，不改变送进目标应用和发给对方的声音；放大后自动软限幅，不会爆音"),
                     onSelectedIndexChange = { LinkHub.setMonGain(it) })
             }
@@ -612,7 +612,7 @@ private fun LinkAdvanced(st: UiState) {
                     } + if (ls.vcNode && st.liveOn) "\n" + tr("⚠ 本机也在变声：两路推理同时跑会抢算力，可能卡顿") else "")
                 if (ls.vcNode) {
                     // 第 6 轮：推理前处理（沿用本机的降噪 / 静音门限 / 声纹门限）
-                    WindowDropdownPreference(items = listOf(tr("跟随本机设置"), tr("开"), tr("关")), selectedIndex = ls.vcNodeDn, title = tr("对方原声降噪"),
+                    GlassDropdownPreference(items = listOf(tr("跟随本机设置"), tr("开"), tr("关")), selectedIndex = ls.vcNodeDn, title = tr("对方原声降噪"),
                         summary = tr("推理前先降噪（本机的输入降噪），避免把对方的环境噪声也变声"), onSelectedIndexChange = { LinkHub.setVcNodeCfg(dn = it) })
                     SwitchPreference(checked = ls.vcNodeGate, onCheckedChange = { LinkHub.setVcNodeCfg(gate = it) }, title = tr("对方静音时不推理"),
                         summary = tr("沿用本机的静音门限：对方没说话的块直接回静音，省算力、底噪不会被唱出来"))

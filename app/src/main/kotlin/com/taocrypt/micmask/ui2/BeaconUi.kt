@@ -659,6 +659,7 @@ fun SponsorDialog(show: Boolean, onDismiss: () -> Unit) {
 @Composable
 fun PrivacyPage() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         if (!BeaconHub.enabled) {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 12.dp)) {
                 Text(tr("当前版本未启用统计与反馈后台（源码或本地构建），不会上传任何统计数据。"), fontSize = 14.sp, lineHeight = 22.sp,
@@ -692,6 +693,7 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
     val ctx = LocalContext.current
     if (!BeaconHub.enabled) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
             SmallTitle(tr("反馈渠道"))
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 ArrowPreference(title = tr("加群交流"), summary = tr("QQ 群 {0}", AboutLinks.QQ_GROUP_NO), onClick = { openQqGroup(ctx) })
@@ -746,6 +748,7 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
     val len = content.trim().length
     val canSend = !busy && len in 2..2000
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         SmallTitle(tr("问题描述"))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Column(Modifier.padding(12.dp)) {

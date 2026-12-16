@@ -136,6 +136,8 @@ object AboutLinks {
         ),
         tr("界面组件") to listOf(
             Triple("Miuix", tr("界面组件库"), "https://github.com/compose-miuix-ui/miuix"),
+            Triple("NetPilot", tr("模糊顶栏、玻璃返回按钮、柔光玻璃底栏、宽屏侧栏、下拉弹窗与按钮弹簧动画的设计参考（Apache-2.0）"), "https://github.com/katiusu/NetPilot"),
+            Triple("Haze", tr("柔光玻璃、模糊顶栏与下拉面板的背景模糊（Apache-2.0）"), "https://github.com/chrisbanes/haze"),
         ),
     )
     val REFS get() = REF_GROUPS.flatMap { it.second }

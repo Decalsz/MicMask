@@ -150,7 +150,23 @@ import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.Tune
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import com.taocrypt.micmask.ui2.chrome.ChromeNavDefaults
+import com.taocrypt.micmask.ui2.chrome.ChromeNavItem
+import com.taocrypt.micmask.ui2.chrome.ChromeStyle
+import com.taocrypt.micmask.ui2.chrome.ChromeCaps
+import com.taocrypt.micmask.ui2.chrome.ChromeTopBar
+import com.taocrypt.micmask.ui2.chrome.GlassDropdownPreference
+import com.taocrypt.micmask.ui2.chrome.LocalChrome
+import com.taocrypt.micmask.ui2.chrome.LocalChromeHaze
+import com.taocrypt.micmask.ui2.chrome.LocalChromeTopInset
+import com.taocrypt.micmask.ui2.chrome.SoftGlassBottomBar
+import com.taocrypt.micmask.ui2.chrome.SoftGlassRail
+import com.taocrypt.micmask.ui2.chrome.isWideScreen
+import com.taocrypt.micmask.ui2.chrome.rememberSpringPressIndication
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.runtime.CompositionLocalProvider
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -173,7 +189,12 @@ private class UiPrefs(ctx: Context) {
     var key by mutableIntStateOf(sp.getInt("key", 0))
     var glass by mutableStateOf(sp.getBoolean("glass", true))
     var oled by mutableStateOf(sp.getBoolean("oled", false))     // 深色时背景纯黑
-    fun save() = sp.edit().putInt("mode", mode).putBoolean("monet", monet).putInt("key", key).putBoolean("glass", glass).putBoolean("oled", oled).apply()
+    var topbar by mutableStateOf(sp.getBoolean("topbar", true))   // 模糊顶栏 + 玻璃返回按钮（默认开）
+    var soft by mutableStateOf(sp.getBoolean("soft", true))       // 柔光玻璃底栏（默认开；液态玻璃不可用时总是用它）
+    var rail by mutableStateOf(sp.getBoolean("rail", true))       // 宽屏侧栏（默认开）
+    fun save() = sp.edit().putInt("mode", mode).putBoolean("monet", monet).putInt("key", key).putBoolean("glass", glass).putBoolean("oled", oled)
+        .putBoolean("topbar", topbar).putBoolean("soft", soft).putBoolean("rail", rail).apply()
+    fun chrome() = ChromeStyle(topBar = topbar, softGlass = soft, liquidLens = glass, rail = rail)
     fun controller(): ThemeController = micMaskThemeController(mode, monet, key)
 }
 
@@ -184,6 +205,10 @@ fun V2App(vm: MainViewModel) {
     val ui = remember { UiPrefs(ctx) }
     val controller = remember(ui.mode, ui.monet, ui.key) { ui.controller() }
     OledTheme(controller, ui.oled) {
+    // 按钮弹簧按压（Miuix 的 Button / TextButton / 可点卡片默认读 LocalIndication）+ 顶栏 / 底栏 / 侧栏样式
+    val pressInd = rememberSpringPressIndication(MiuixTheme.colorScheme.onBackground.copy(alpha = 0.08f))
+    val chrome = remember(ui.topbar, ui.soft, ui.glass, ui.rail) { ui.chrome() }
+    CompositionLocalProvider(LocalIndication provides pressInd, LocalChrome provides chrome) {
         val isLight = MiuixTheme.colorScheme.background.luminance() >= 0.5f
         val window = (ctx as? Activity)?.window
         SideEffect {
@@ -229,20 +254,20 @@ fun V2App(vm: MainViewModel) {
         ) { page ->
             Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
                 when (page) {
-                    "tts" -> SubPage(tr("文字转语音"), { sub = null }) { TtsPage(vm, st) }
+                    "tts" -> SubPage(tr("文字转语音"), { sub = null }, underScroll = true) { TtsPage(vm, st) }
                     "file" -> SubPage(tr("文件变声"), { sub = null }) { FilePage(vm, st) }
                     "mv2extract" -> SubPage(tr("提取音色"), { sub = null }) { Mv2ExtractPage(vm, st) }
                     "whitelist" -> SubPage(tr("目标应用"), { sub = null }) { WhitelistPage(vm) }
                     "zygtargets" -> SubPage(tr("进程内供音目标应用"), { sub = null }) { WhitelistPage(vm, zyg = true, restart = st.zygRestart) }
-                    "theme" -> SubPage(tr("外观"), { sub = null }) { ThemePage(ui) }
+                    "theme" -> SubPage(tr("外观"), { sub = null }, underScroll = true) { ThemePage(ui) }
                     "about" -> SubPage(tr("关于"), { sub = null }) { AboutPage(vm, { sub = "logs" }, { sub = "mirrors" }, { sub = "disclaimer" }, { sub = "refs" }, { sub = "privacy" }, { sub = "feedback" }) }
-                    "disclaimer" -> SubPage(tr("免责声明"), { sub = "about" }) { DisclaimerPage() }
-                    "refs" -> SubPage(tr("参考项目"), { sub = "about" }) { RefsPage() }
-                    "mirrors" -> SubPage(tr("下载镜像"), { sub = "about" }) { com.taocrypt.micmask.update.MirrorPage() }
+                    "disclaimer" -> SubPage(tr("免责声明"), { sub = "about" }, underScroll = true) { DisclaimerPage() }
+                    "refs" -> SubPage(tr("参考项目"), { sub = "about" }, underScroll = true) { RefsPage() }
+                    "mirrors" -> SubPage(tr("下载镜像"), { sub = "about" }, underScroll = true) { com.taocrypt.micmask.update.MirrorPage() }
                     "logs" -> SubPage(tr("日志"), { sub = null }) { LogPage(vm) }
                     "mim3" -> SubPage(tr("制作音效包"), { sub = null }) { Mim3Page(vm, st) }
-                    "feedback" -> SubPage(tr("反馈问题"), { sub = null }) { FeedbackPage(st.aiTier, st.speakerMode) }
-                    "privacy" -> SubPage(tr("隐私说明"), { sub = null }) { PrivacyPage() }
+                    "feedback" -> SubPage(tr("反馈问题"), { sub = null }, underScroll = true) { FeedbackPage(st.aiTier, st.speakerMode) }
+                    "privacy" -> SubPage(tr("隐私说明"), { sub = null }, underScroll = true) { PrivacyPage() }
                     "manual" -> SubPage(tr("使用教程"), { sub = null; manualJump = null }) { ManualPage(manualJump) }
                     else -> MainTabs(vm, st, ui, mainPage, { mainPage = it }) { sub = it }
                 }
@@ -421,6 +446,7 @@ fun V2App(vm: MainViewModel) {
         // dialog 公告：同意之后、变声中不弹
         BeaconNoticeDialogs(blocked = !settled || consentNeed || otherDialog || st.liveOn || blockShown)
     }
+    }
 }
 
 private val tabSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 260f)
@@ -463,40 +489,51 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
         if (i == pager.currentPage && lastTap[1] == i.toLong() && now - lastTap[0] < 400L) { topReq[i]++; lastTap[0] = 0L }
         else { lastTap[0] = now; lastTap[1] = i.toLong(); if (i != pager.targetPage) scope.launch { pager.animateScrollToPage(i, animationSpec = tabSpring) } }
     }
-    val floating = Build.VERSION.SDK_INT >= 33
+    // 底栏三种形态：宽屏侧栏（外观开了「宽屏侧栏」且屏幕够宽）/ 柔光玻璃（haze，全版本；液态玻璃不可用时自动回退到它）/ 液态玻璃（miuix-blur，Android 13+）
+    val chrome = LocalChrome.current
+    val wide = chrome.rail && isWideScreen()
+    val soft = !wide && chrome.useSoftGlass
+    val floating = !wide && !soft          // 液态玻璃悬浮底栏
     val surface = MiuixTheme.colorScheme.surface
     val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    val navHaze = rememberHazeState()
+    val navItems = Tabs.map { ChromeNavItem(it.icon, it.title) }
     Scaffold(
-        bottomBar = {
-            if (!floating) NavigationBar {
-                Tabs.forEachIndexed { i, t -> NavigationBarItem(selected = pager.currentPage == i,
-                    onClick = { tabTap(i) }, icon = t.icon, label = t.title) }
-            }
-        },
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
     ) { _ ->
         Box(Modifier.fillMaxSize()) {
-            HorizontalPager(pager, Modifier.fillMaxSize().then(if (floating) Modifier.layerBackdrop(backdrop) else Modifier),
+            HorizontalPager(pager, Modifier.fillMaxSize()
+                .then(if (wide) Modifier.padding(start = ChromeNavDefaults.RailReserved) else Modifier)
+                .then(if (floating) Modifier.layerBackdrop(backdrop) else Modifier)
+                .then(if (!floating) Modifier.hazeSource(navHaze) else Modifier),
                 beyondViewportPageCount = 1) { page ->
                 val sb = MiuixScrollBehavior()
+                val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val pageHaze = rememberHazeState()
                 Scaffold(modifier = Modifier.graphicsLayer {
                         // 翻页时：离开的页轻微缩小、变淡，进来的页反向，减少「硬切」感
                         val off = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
                         alpha = 1f - off * 0.35f
                         val sc = 1f - off * 0.06f
                         scaleX = sc; scaleY = sc
-                    }, topBar = { TopAppBar(title = TabTitles[page], scrollBehavior = sb) },
+                    }, topBar = {
+                        if (chrome.topBar) ChromeTopBar(title = TabTitles[page], hazeState = pageHaze, scrollBehavior = sb, large = true,
+                            contentScrolled = { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 })
+                        else TopAppBar(title = TabTitles[page], scrollBehavior = sb)
+                    },
                     contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0)) { pad ->
-                    val bottom = if (floating) 100.dp else 16.dp
-                    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val bottom = if (wide) 24.dp else 100.dp
                     val req = topReq[page]
                     val done = remember { intArrayOf(req) }
                     LaunchedEffect(req) {
                         if (req != done[0]) { done[0] = req; listState.animateScrollToItem(0); resetGen[page]++ }
                     }
+                    CompositionLocalProvider(LocalChromeHaze provides (if (chrome.topBar) pageHaze else if (!floating) navHaze else null)) {
                     androidx.compose.runtime.key(resetGen[page]) {
                     LazyColumn(
-                        Modifier.fillMaxSize().overScrollVertical().nestedScroll(sb.nestedScrollConnection),
+                        Modifier.fillMaxSize()
+                            .then(if (chrome.topBar) Modifier.hazeSource(pageHaze) else Modifier)
+                            .overScrollVertical().nestedScroll(sb.nestedScrollConnection),
                         state = listState,
                         contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = bottom),
                     ) {
@@ -508,9 +545,27 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                         }
                     }
                     }
+                    }
                 }
             }
-            if (floating) {
+            if (wide) {
+                SoftGlassRail(
+                    items = navItems,
+                    selectedIndex = { pager.targetPage },
+                    onClick = { i -> tabTap(i) },
+                    hazeState = navHaze,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = ChromeNavDefaults.RailMargin),
+                )
+            } else if (soft) {
+                SoftGlassBottomBar(
+                    items = navItems,
+                    selectedIndex = { pager.targetPage },
+                    onClick = { i -> tabTap(i) },
+                    hazeState = navHaze,
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp)
+                        .padding(horizontal = 24.dp),
+                )
+            } else {
                 FloatingBottomBar(
                     modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp)
                         .clickable(remember { MutableInteractionSource() }, null) {},
@@ -520,8 +575,8 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                     backdrop = backdrop,
                     onReselect = { tabTap(pager.targetPage) },
                     tabsCount = Tabs.size,
-                    isBlurEnabled = ui.glass,
-                    isGaussianBlurEnabled = !ui.glass,
+                    isBlurEnabled = chrome.liquidLens,
+                    isGaussianBlurEnabled = !chrome.liquidLens,
                 ) {
                     Tabs.forEachIndexed { i, t ->
                         FloatingBottomBarItem(onClick = { tabTap(i) },
@@ -538,13 +593,42 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
     // AI/音调页 LiveCard 共用 ui 状态，无需额外处理
 }
 
+/**
+ * 二级页外框。外观里开了「模糊顶栏」时：透明顶栏 + 滚动后淡入的渐进模糊底带 + 圆形玻璃返回按钮；
+ * [underScroll] 的页面内容一直延伸到顶栏下面（页内滚动列首放 ChromeTopSpacer 让出顶栏高度），模糊才看得到内容。
+ */
 @Composable
-private fun SubPage(title: String, onBack: () -> Unit, content: @Composable () -> Unit) {
+private fun SubPage(title: String, onBack: () -> Unit, underScroll: Boolean = false, content: @Composable () -> Unit) {
+    if (!LocalChrome.current.topBar) {
+        Scaffold(topBar = {
+            SmallTopAppBar(title = title, navigationIcon = {
+                IconButton(onClick = onBack, modifier = Modifier.padding(start = 12.dp)) { Icon(MiuixIcons.Back, tr("返回")) }
+            })
+        }) { pad -> Box(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) { content() } }
+        return
+    }
+    val haze = rememberHazeState()
+    // 子页内容的滚动由各页自己持有；这里在外层累计子级实际滚掉的距离，判断内容是否已离开顶部
+    var scrolledPx by remember { mutableFloatStateOf(0f) }
+    val watch = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
+                scrolledPx = (scrolledPx + consumed.y).coerceAtMost(0f)
+                if (available.y > 0f) scrolledPx = 0f   // 已顶到头还在往下拉 = 回到了顶部
+                return Offset.Zero
+            }
+        }
+    }
     Scaffold(topBar = {
-        SmallTopAppBar(title = title, navigationIcon = {
-            IconButton(onClick = onBack, modifier = Modifier.padding(start = 12.dp)) { Icon(MiuixIcons.Back, tr("返回")) }
-        })
-    }) { pad -> Box(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) { content() } }
+        ChromeTopBar(title = title, hazeState = haze, scrollBehavior = null, large = false,
+            contentScrolled = { scrolledPx < -1f }, onBack = onBack)
+    }) { pad ->
+        CompositionLocalProvider(LocalChromeHaze provides haze,
+            LocalChromeTopInset provides (if (underScroll) pad.calculateTopPadding() else 0.dp)) {
+            Box(Modifier.then(if (underScroll) Modifier else Modifier.padding(top = pad.calculateTopPadding())).fillMaxSize()
+                .hazeSource(haze).nestedScroll(watch)) { content() }
+        }
+    }
 }
 
 private val PagePad = PaddingValues(horizontal = 12.dp)
@@ -2283,7 +2367,7 @@ private fun VoiceprintCard(vm: MainViewModel, st: UiState, mode: Int, setMode: (
     }
     val busy = prog != null
     val fmt = { t: Long -> java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(t)) }
-    WindowDropdownPreference(items = listOf(tr("关"), tr("声纹门限"), tr("声纹聚焦（Alkove）")), selectedIndex = mode, title = tr("声纹模式"),
+    GlassDropdownPreference(items = listOf(tr("关"), tr("声纹门限"), tr("声纹聚焦（Alkove）")), selectedIndex = mode, title = tr("声纹模式"),
         summary = when (mode) {
             1 -> when {
                 data == null -> tr("未录入声纹，录入后生效。像你本人的声音正常变声，旁人说话变声后压低 20 dB（AI 实时变声）")
@@ -2382,7 +2466,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
             val n = vm.whitelist().size
             var auto by remember { mutableStateOf(vm.scopeAuto()) }
-            WindowDropdownPreference(items = listOf(tr("自动识别"), tr("手动选择")), selectedIndex = if (auto) 0 else 1, title = tr("生效范围"),
+            GlassDropdownPreference(items = listOf(tr("自动识别"), tr("手动选择")), selectedIndex = if (auto) 0 else 1, title = tr("生效范围"),
                 summary = if (st.liveOn) tr("变声中不可修改，先关闭变声") else if (auto) tr("任何应用开始录音都会变声，不用选应用") else tr("只对下面选中的目标应用变声"),
                 enabled = !st.liveOn, onSelectedIndexChange = { auto = it == 0; vm.setScopeAuto(auto) })
             if (!auto) ArrowPreference(title = tr("目标应用"), summary = if (st.liveOn) tr("变声中不可修改，先关闭变声") else if (n == 0) tr("未选择，只做本机试听") else tr("已选 {0} 个应用", n),
@@ -2396,7 +2480,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 if (ok) { mic = 3; vm.setAiMic(3); if (!vm.btMicHintSeen()) btHint = true }
                 else android.widget.Toast.makeText(micCtx, tr("没有蓝牙权限，无法使用蓝牙耳机麦克风"), android.widget.Toast.LENGTH_LONG).show()
             }
-            WindowDropdownPreference(items = listOf(tr("自动"), tr("机身麦"), tr("耳机麦"), tr("蓝牙耳机")), selectedIndex = mic, title = tr("输入通道"),
+            GlassDropdownPreference(items = listOf(tr("自动"), tr("机身麦"), tr("耳机麦"), tr("蓝牙耳机")), selectedIndex = mic, title = tr("输入通道"),
                 summary = when (mic) {
                     1 -> tr("始终使用机身麦克风"); 2 -> tr("使用耳机麦克风，未连接时用机身")
                     3 -> tr("使用蓝牙耳机麦克风（通话音质，约 16 kHz），断开时自动回退") + vm.btInputNames().let { if (it.isEmpty()) tr("（当前未连接）") else "（$it）" } +
@@ -2632,9 +2716,10 @@ private fun RepoSetting(vm: MainViewModel, st: UiState) {
 private fun ThemePage(ui: UiPrefs) {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         SmallTitle(tr("语言"))
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            WindowDropdownPreference(items = listOf(tr("跟随系统"), "简体中文", "English"),
+            GlassDropdownPreference(items = listOf(tr("跟随系统"), "简体中文", "English"),
                 selectedIndex = com.taocrypt.micmask.I18n.lang.coerceIn(0, 2), title = tr("界面语言"),
                 summary = tr("日志始终为中文"),
                 onSelectedIndexChange = { v ->
@@ -2647,21 +2732,37 @@ private fun ThemePage(ui: UiPrefs) {
         }
         SmallTitle(tr("主题"))
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            WindowDropdownPreference(items = listOf(tr("跟随系统"), tr("浅色"), tr("深色")), selectedIndex = ui.mode, title = tr("深浅色"),
+            GlassDropdownPreference(items = listOf(tr("跟随系统"), tr("浅色"), tr("深色")), selectedIndex = ui.mode, title = tr("深浅色"),
                 onSelectedIndexChange = { ui.mode = it; ui.save() })
             SwitchPreference(checked = ui.oled, onCheckedChange = { ui.oled = it; ui.save() }, title = tr("纯黑背景"),
                 summary = tr("深色模式下背景改为纯黑，OLED 屏更省电"), enabled = ui.mode != 1)
             SwitchPreference(checked = ui.monet, onCheckedChange = { ui.monet = it; ui.save() }, title = tr("莫奈取色"),
                 summary = tr("按壁纸或所选主色生成整套配色"))
-            if (ui.monet) WindowDropdownPreference(items = KeyColors.map { it.first }, selectedIndex = ui.key, title = tr("主色"),
+            if (ui.monet) GlassDropdownPreference(items = KeyColors.map { it.first }, selectedIndex = ui.key, title = tr("主色"),
                 onSelectedIndexChange = { ui.key = it; ui.save() })
+        }
+        SmallTitle(tr("顶栏"))
+        Card(Modifier.fillMaxWidth().padding(PagePad)) {
+            SwitchPreference(checked = ui.topbar, onCheckedChange = { ui.topbar = it; ui.save() }, title = tr("模糊顶栏"),
+                summary = if (ChromeCaps.realBlur) tr("顶栏透明，内容滚到顶栏下方时渐进模糊；二级页左上角改为圆形玻璃返回按钮")
+                else tr("顶栏透明，内容滚到顶栏下方时渐显半透明遮罩（Android 12 以下没有实时模糊）；二级页左上角改为圆形玻璃返回按钮"))
         }
         SmallTitle(tr("底栏"))
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            SwitchPreference(checked = ui.glass, onCheckedChange = { ui.glass = it; ui.save() }, title = tr("液态玻璃"),
-                summary = if (Build.VERSION.SDK_INT >= 33) tr("关闭后改用高斯模糊") else tr("需要 Android 13 及以上"),
-                enabled = Build.VERSION.SDK_INT >= 33)
+            SwitchPreference(checked = ui.soft || !ChromeCaps.liquidGlass, onCheckedChange = { ui.soft = it; ui.save() }, title = tr("柔光玻璃"),
+                summary = if (ChromeCaps.liquidGlass) tr("磨砂模糊的悬浮底栏，所有 Android 版本都能用；关闭后改用液态玻璃")
+                else tr("本机低于 Android 13，液态玻璃不可用，已自动使用柔光玻璃"),
+                enabled = ChromeCaps.liquidGlass)
+            if (ChromeCaps.liquidGlass && !ui.soft) SwitchPreference(checked = ui.glass, onCheckedChange = { ui.glass = it; ui.save() }, title = tr("液态玻璃"),
+                summary = tr("透镜折射效果；关闭后改用高斯模糊"))
         }
+        SmallTitle(tr("侧栏"))
+        Card(Modifier.fillMaxWidth().padding(PagePad)) {
+            SwitchPreference(checked = ui.rail, onCheckedChange = { ui.rail = it; ui.save() }, title = tr("宽屏侧栏"),
+                summary = tr("平板、折叠屏展开或横屏等宽屏时，用左侧柔光玻璃侧栏代替底栏"))
+        }
+        Text(tr("回退规则：液态玻璃需要 Android 13 及以上，更低版本自动改用柔光玻璃。柔光玻璃、模糊顶栏和下拉选择面板在 Android 12 及以上是实时模糊，Android 12 以下改为半透明底色。"),
+            fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp).navigationBarsPadding())
     }
 }
 
@@ -3042,12 +3143,12 @@ private fun PermModeCard(vm: MainViewModel, st: UiState, open: (String) -> Unit)
             }, fontSize = 12.sp, color = Summary)
         }
         // 只有 App 已被授予 MODIFY_AUDIO_ROUTING（刷了系统权限模块）才显示
-        if (st.privAvail) WindowDropdownPreference(items = listOf(tr("关"), tr("开启")), selectedIndex = if (st.privMode) 1 else 0, title = tr("系统权限模式"),
+        if (st.privAvail) GlassDropdownPreference(items = listOf(tr("关"), tr("开启")), selectedIndex = if (st.privMode) 1 else 0, title = tr("系统权限模式"),
             summary = if (st.liveOn) tr("变声中不可修改，先关闭变声") else if (st.privMode) tr("已开启：App 自带音频路由权限，不需要 Shizuku / Root") else tr("已检测到系统权限，可开启"),
             enabled = !st.liveOn, onSelectedIndexChange = { vm.setPrivMode(it == 1) })
         // 进程内供音（模块 Zygisk 部分）：检测到模块或用户开过才显示
         if (st.zygAvail || st.zygMode) {
-            WindowDropdownPreference(items = listOf(tr("关"), tr("开启")), selectedIndex = if (st.zygMode) 1 else 0, title = tr("进程内供音（模块）"),
+            GlassDropdownPreference(items = listOf(tr("关"), tr("开启")), selectedIndex = if (st.zygMode) 1 else 0, title = tr("进程内供音（模块）"),
                 summary = when {
                     st.liveOn -> tr("变声中不可修改，先关闭变声")
                     !st.zygAvail -> tr("不可用：") + com.taocrypt.micmask.inject.MicInjector.zygUnavailableWhy()

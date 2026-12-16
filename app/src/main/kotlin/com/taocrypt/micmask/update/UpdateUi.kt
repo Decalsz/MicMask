@@ -39,7 +39,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.WindowDropdownPreference
+import com.taocrypt.micmask.ui2.chrome.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
@@ -146,9 +146,10 @@ fun MirrorPage() {
     fun save(l: List<String>) { list = l; Updater.setUserMirrors(ctx, l) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         SmallTitle(tr("下载方式"))
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            WindowDropdownPreference(items = listOf(tr("自动（GitHub 不通时测速选镜像）"), tr("始终直连 GitHub")), selectedIndex = mode, title = tr("镜像"),
+            GlassDropdownPreference(items = listOf(tr("自动（GitHub 不通时测速选镜像）"), tr("始终直连 GitHub")), selectedIndex = mode, title = tr("镜像"),
                 onSelectedIndexChange = { mode = it; Updater.setMode(ctx, it) })
         }
         Text(tr("填了自定义镜像时优先按顺序使用它们，最后直连；都失败才会用内置镜像。镜像格式：https://example.com（会拼成 镜像/https://github.com/…）"),
