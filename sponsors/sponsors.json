@@ -1,8 +1,8 @@
 {
  "format": 1,
- "updated": 1797512346,
- "count": 44,
- "total": 324.0,
+ "updated": 1797544954,
+ "count": 46,
+ "total": 334.0,
  "sponsors": [
   {
    "name": "爱发电用户_HmfE",
@@ -378,6 +378,24 @@
    "since": 1797503053,
    "last": 1797503053,
    "expire": 1800095053,
+   "remark": "加油"
+  },
+  {
+   "name": "屿",
+   "avatar": "https://pic1.afdiancdn.com/default/avatar/avatar-yellow.png",
+   "amount": 5.0,
+   "since": 1797512680,
+   "last": 1797512680,
+   "expire": 1800104680,
+   "remark": "挺喜欢的，简直是我们社恐人士的福音！有了好听的声音，连空气都变得轻盈自在。这个项目真的让人觉得wow...太赞了！(词穷"
+  },
+  {
+   "name": "爱发电用户_VcKG",
+   "avatar": "https://pic1.afdiancdn.com/default/avatar/avatar-blue.png",
+   "amount": 5.0,
+   "since": 1797521900,
+   "last": 1797521900,
+   "expire": 1800113900,
    "remark": "加油"
   }
  ]
