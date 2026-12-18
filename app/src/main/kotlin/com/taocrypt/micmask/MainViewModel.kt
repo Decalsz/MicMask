@@ -3764,12 +3764,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteVoice(v: String) {
         if (com.taocrypt.micmask.inject.MicInjector.liveOn) { _state.value = _state.value.copy(toast = tr("先停止实时变声再删除")); return }
+        val label = ModelStore.voiceLabel(ctx, v)  // 删除会清掉别名，先取显示名
         val n = ModelStore.deleteVoice(ctx, v)
         if (vcfgHas(v)) prefs.edit().remove(VoiceCfg.key(v)).apply()
         L.i("UI 删除音色 $v（$n 个文件，单独配置已清除）")
         refreshModels()
         vcfgEnsure()
-        _state.value = _state.value.copy(toast = tr("已删除 {0}", ModelStore.voiceLabel(v)))
+        _state.value = _state.value.copy(toast = tr("已删除 {0}", label))
     }
 
     /** 白名单：已选条目集合（存成逗号分隔，沿用注入目标字段）；round5 起条目是「包名@userId」，旧配置的纯包名 = 主空间 + 所有分身（见 TargetSpec） */
@@ -3883,7 +3884,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 2.1.1-alpha.10 起 shell 热切换：旧音色一直出声到新合成器就绪，交叉淡化换上（不断流）；NPU/NEON 声码器之后在后台换上。
         // 状态行等引擎真正用新音色跑起来（引擎代数 gen 增加）后才换成新音色和它的测速
         voiceSwitching = true
-        val label = ModelStore.voiceLabel(v)
+        val label = ModelStore.voiceLabel(ctx, v)
         _state.value = _state.value.copy(voicePending = v, toast = tr("切换到 {0}…", label))
         viewModelScope.launch(Dispatchers.IO) {
             var msg: String? = null
