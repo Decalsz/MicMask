@@ -65,7 +65,7 @@ class MeanVc2Live(private val threads: Int) {
     /** 实时用的高频补全模型文件（LiveRvc.mv2Load 按 shell 收到的 mv2_sr_* 设置；都为 null = 关） */
     @Volatile var bweFiles: Pair<File?, File?> = null to null
     private var bwe: BweSr.Models? = null
-    /** 本次会话高频补全的额外延迟（ms，关时 0），计入 perf 的 lag */
+    /** 本次会话高频补全的额外延迟（ms，关时 0；样本域延迟 + 调用内等待 p50，降级后跟着变），计入 perf 的 lag */
     @Volatile private var bweDelayMs = 0L
     private var bweKey: String? = null
     private fun fileKey(f: File?) = f?.let { it.absolutePath + ":" + it.length() + ":" + it.lastModified() } ?: "-"
@@ -141,10 +141,12 @@ class MeanVc2Live(private val threads: Int) {
 
     private fun loop(s: MeanVc2Stream, io: LiveRvc.Io, gateDb: () -> Float, semis: () -> Float) {
         val down = Resample3.Down(); val up = Resample3.Up()
-        // 高频补全：开着时用 BweStream 代替 up.process（固定额外延迟 BweSr.RT_DELAY_MS，后台线程跑模型，超时依次降级）
+        // 高频补全：开着时用 BweStream 代替 up.process（跟着来块分块，延迟 = 几何延迟 + 调用内等待；后台线程跑模型，超时依次降级、延迟跟着降）
         val sr = bwe?.let { m -> BweSr.stream(m) { msg -> L.w("MeanVC2 实时：$msg") } }
-        bweDelayMs = sr?.let { it.delay * 1000L / SR48 } ?: 0L
-        if (sr != null) L.i("MeanVC2 实时：高频补全开（${bwe?.desc}），级别 ${sr.level.name}，块 ${BweSr.RT_BLOCK * 1000 / SR48}ms，上下文各 ${BweSr.RT_CTX * 1000 / SR48}ms，淡化 ${BweSr.XFADE * 1000 / SR48}ms，额外延迟 ${sr.delay * 1000 / SR48}ms")
+        if (sr != null) {
+            val geo = bwe?.let { BweSr.geos(it)[sr.level] }
+            L.i("MeanVC2 实时：高频补全开（${bwe?.desc}），级别 ${sr.level.name}，跟着来块分块（${geo?.ms ?: "-"}），额外延迟 ${sr.delayMs}ms + 等待（上限 p95+${BweSr.WAIT_PAD_MS.toInt()}ms，${BweSr.WAIT_MIN_MS.toInt()}–${BweSr.WAIT_MAX_MS.toInt()}ms）")
+        }
         try { loopBody(s, io, gateDb, semis, down, up, sr) } finally { bweDelayMs = 0; sr?.let { L.i("MeanVC2 实时：${it.stats()}（结束）"); it.close() } }
     }
 
@@ -254,6 +256,7 @@ class MeanVc2Live(private val threads: Int) {
                     while (k < z.size && fadeLeft > 0) { val left = (fadeLeft + 2) / 3; z[k] *= (fn - left + 0.5f) / fn; fadeLeft = maxOf(0, fadeLeft - 3); k++ }
                 }
                 y = if (z.isEmpty()) z else sr.process(z)
+                bweDelayMs = sr.delayMs + sr.waitP50()
             }
             y = ps.process(y)
             if (y.isEmpty()) continue

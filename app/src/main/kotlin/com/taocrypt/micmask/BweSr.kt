@@ -12,8 +12,11 @@ import java.io.File
  * 引擎：LavaSR v2（Vocos 主干，非因果，感受野约 ±27 帧 ≈ ±288 ms；fp16 / int8 两档）与 NovaSR（很小，16 kHz 波形进 48 kHz 出）。
  * 二者都是 Yatharth Sharma 的作品，Apache-2.0；ONNX 由 MicMask 转换（见 NOTICE.md）。
  *  - 离线（录播转换、提取后试听）：[BweOffline] 整段（长音频按 ≈10 s 分块）处理，输出 48 kHz。
- *  - 实时：[BweStream] 代替 MeanVc2Live.loop() 里的 Resample3.Up；块长 [RT_BLOCK]、两侧上下文 [RT_CTX]、交叉淡化 [XFADE]、
- *    余量 [RT_MARGIN]，额外延迟 = 块长 + 淡化 + 右侧上下文 + 余量 ≈ 832 ms；连续 [DEGRADE_N] 块超时依次降到 NovaSR、普通重采样。
+ *  - 实时：[BweStream] 代替 MeanVc2Live.loop() 里的 Resample3.Up；跟着 MeanVC2 每 120 ms 一批动态分块，
+ *    额外延迟 = 右侧延伸（淡化 + 右上下文）+ 取整（样本域，固定）+ 调用内等这块算完（墙钟，≈ 每块耗时，上限按 p95 自适应）。
+ *    默认（沙箱实测选定，见 [LAVA_INT8] / [LAVA_FP16] / [NOVA]）：LavaSR int8 106 ms + 等待（沙箱约 10 ms），fp16 170 ms + 约 32 ms，
+ *    NovaSR 5 ms + 约 14 ms（以前固定块 832 ms）；
+ *    连续 [DEGRADE_N] 块超过等待上限 [WAIT_MAX_MS] 依次降到 NovaSR、普通重采样，降级时延迟跟着降（一次交叉淡化，丢掉多余缓冲）。
  *
  * 精度「自动」：实时用 int8（沙箱单线程 RTF 0.016），离线用 fp16（高频段相对 fp32 SNR 15.5 dB，int8 只有 5.2 dB）。
  * 模型放在 MeanVc2Store 目录的 sr/ 下，从模型仓库 meanvc2/hashes.json 的 sets（[SET_FP16] / [SET_INT8] / [SET_NOVA]）下载、校验。
@@ -23,19 +26,39 @@ object BweSr {
     enum class Engine { AUTO, LAVASR, NOVASR }
     enum class Prec { AUTO, FP16, INT8 }
 
-    // ---------------------------------------------------------------- 实时分块（48 kHz 样本，均为 1536 的倍数）
-    /** 块长 320 ms */
-    const val RT_BLOCK = 1536 * 10
-    /** 两侧上下文各 320 ms（≥ LavaSR 感受野 27 帧 = 288 ms） */
-    const val RT_CTX = 1536 * 10
-    /** 相邻块交叉淡化 32 ms */
-    const val XFADE = 1536
-    /** 块到齐后再留给后台线程的余量 160 ms */
-    const val RT_MARGIN = 1536 * 5
-    /** 连续这么多块耗时超过块长就降一级 */
+    // ---------------------------------------------------------------- 实时分块（48 kHz 样本）
+    /**
+     * 2026-12-20 沙箱扫描选定（3 段语音，跟着 120 ms 来块动态分块；8 kHz 以上；见提交说明）：
+     *  - 判据「LSD 增量 ≤ 0.5 dB」。fp16：相对 fp16 整段结果的 LSD；int8 自己是动态量化，换窗口就有约 3.5 dB 的底噪，
+     *    相对 int8 整段的 LSD 到不了 0.5，改用「到 fp32 整段的 LSD 比 int8 整段多出的量」。
+     *  - 右上下文：int8 86 ms（增量 +0.20 dB；65 ms 时 +0.53），fp16 150 ms（LSD 0.44 dB；129 ms 时 0.73）。
+     *  - 左上下文只影响计算量：int8 128 ms 与 320 ms 一样（+0.19 / +0.20），fp16 256 ms 与 320 ms 一样（0.44 / 0.44）。
+     *  - 淡化 10 ms；ctxL 与 淡化+右上下文 必须是 512 的倍数（帧网格）。
+     */
+    val LAVA_INT8 = BweGeo(512, ctxL = 512 * 12, ctxR = 4608 - 480, xf = 480)
+    val LAVA_FP16 = BweGeo(512, ctxL = 512 * 24, ctxR = 7680 - 480, xf = 480)
+    /** NovaSR：输出某点只依赖它之前约 8–62 个 48 kHz 样本的输入（实测），不需要右上下文；块间结果一致到 1e-4，淡化 5 ms */
+    val NOVA = BweGeo(3, ctxL = 960, ctxR = 0, xf = 240)
+    /**
+     * 调用内等这块算完的上限：最近 30 块耗时 p95 + 15 ms，夹在 10..50 ms（50 ms 留给 MeanVC2 一步 120 ms 里其余的计算）。
+     * 只是超时线，正常等待 = 实际耗时；沙箱实测 pad 8 ms 时 fp16 有 2% 块偶发超时断流，15 ms 时 0。
+     */
+    const val WAIT_PAD_MS = 15.0
+    const val WAIT_MIN_MS = 10.0
+    const val WAIT_MAX_MS = 50.0
+    /** 连续这么多块耗时超过 [WAIT_MAX_MS] 就降一级 */
     const val DEGRADE_N = 3
-    /** 实时额外延迟（ms） */
-    val RT_DELAY_MS get() = (RT_BLOCK + XFADE + RT_CTX + RT_MARGIN) * 1000 / BweDsp.SR
+    /**
+     * 实时额外延迟估计（ms）= 样本域延迟 + 典型等待（沙箱 ARM 单线程实测每批耗时 p50：int8 10、fp16 32、NovaSR 14 ms；手机未测），
+     * 给设置页文案；按引擎 / 精度。
+     */
+    fun rtDelayMs(e: Engine = Engine.AUTO, p: Prec = Prec.AUTO): Int = when {
+        e == Engine.NOVASR -> NOVA.lag * 1000 / BweDsp.SR + 14
+        p == Prec.FP16 -> LAVA_FP16.lag * 1000 / BweDsp.SR + 32
+        else -> LAVA_INT8.lag * 1000 / BweDsp.SR + 10
+    }
+    /** 默认设置（自动 / 自动 = LavaSR int8）下的估计，设置页文案用 */
+    val RT_DELAY_MS get() = rtDelayMs()
 
     // ---------------------------------------------------------------- 文件
     const val SET_FP16 = "sr_lavasr_fp16"
@@ -97,7 +120,7 @@ object BweSr {
      * 打开的模型。LavaSR / NovaSR 都单线程跑（实时在独立的 bwe-sr 线程，不和 MeanVC2 抢线程数）。
      * fp16 版用 BASIC 优化：桌面 ORT 1.29 在 ALL 下会把 fp16 子图融合成 BiasGelu(fp16)，CPU 没有这个内核，建会话直接失败（沙箱实测）。
      */
-    class Models(val lava: BweModel?, val nova: BweModel?, private val sessions: List<OrtSession>, val desc: String) : AutoCloseable {
+    class Models(val lava: BweModel?, val nova: BweModel?, private val sessions: List<OrtSession>, val desc: String, val lavaFp16: Boolean = false) : AutoCloseable {
         val any get() = lava != null || nova != null
         fun map(): Map<BweLevel, BweModel> = buildMap { lava?.let { put(BweLevel.LAVASR, it) }; nova?.let { put(BweLevel.NOVASR, it) } }
         /** 离线首选：LavaSR，没有就 NovaSR */
@@ -122,11 +145,14 @@ object BweSr {
         nova?.takeIf { it.isFile }?.let { f -> runCatching { nm = NovaModel(env, mk(f)) }.onFailure { errs += "NovaSR：${it.message}"; L.e("高频补全：NovaSR 加载失败（${f.name}）", it) } }
         val desc = "LavaSR=${if (lm != null) lava!!.name else "-"} NovaSR=${if (nm != null) nova!!.name else "-"}"
         L.i("高频补全：加载 $desc 用时 ${(System.nanoTime() - t0) / 1_000_000}ms" + if (errs.isEmpty()) "" else "（${errs.joinToString("；")}）")
-        return Models(lm, nm, ss, desc)
+        return Models(lm, nm, ss, desc, lavaFp16 = lava?.name?.contains("fp16") == true)
     }
 
-    /** 实时流（48 kHz 输出，额外延迟 [RT_DELAY_MS]） */
-    fun stream(m: Models, log: (String) -> Unit) = BweStream(m.map(), BweBlocks(RT_BLOCK, RT_CTX, XFADE), RT_MARGIN, DEGRADE_N, log = log)
+    /** 实时几何：LavaSR 按精度，NovaSR 固定 */
+    fun geos(m: Models) = mapOf(BweLevel.LAVASR to (if (m.lavaFp16) LAVA_FP16 else LAVA_INT8), BweLevel.NOVASR to NOVA)
+    /** 实时流（48 kHz 输出，额外延迟见 [BweStream.delay] + 调用内等待） */
+    fun stream(m: Models, log: (String) -> Unit) = BweStream(m.map(), geos(m), DEGRADE_N,
+        waitPad = WAIT_PAD_MS, waitMin = WAIT_MIN_MS, waitMax = WAIT_MAX_MS, log = log)
 
     /** 整段（16 kHz → 48 kHz）；[m] 为 null 或没模型时普通重采样。LavaSR 出错时退到 NovaSR，再退到普通重采样 */
     fun process(pcm16k: FloatArray, m: Models?, progress: (Float) -> Unit = {}): FloatArray {

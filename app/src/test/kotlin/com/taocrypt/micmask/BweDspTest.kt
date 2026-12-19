@@ -59,23 +59,43 @@ class BweDspTest {
     }
 
     @Test fun crossFadeNoJump() {
-        val block = 1536; val xf = 512
-        val j = OverlapJoin(block, xf)
+        val xf = 480                                            // 10 ms
+        val j = OverlapJoin(xf)
         val out = ArrayList<Float>()
-        // 每块的内容是同一条正弦，但带不同直流偏移（模拟相邻窗口结果不一致）
-        for (k in 0 until 6) {
+        // 每块的内容是同一条正弦，但带不同直流偏移（模拟相邻窗口结果不一致）；块长不等（跟着来块分块）
+        var pos = 0
+        for ((k, len) in listOf(5632, 6144, 5632, 6144, 5632, 6144).withIndex()) {
             val off = if (k % 2 == 0) 0.05f else -0.05f
-            val seg = FloatArray(block + xf) { i -> (0.5 * sin(2 * PI * 300 * (k * block + i) / 48000)).toFloat() + off }
-            out += j.add(seg).toList()
+            val p0 = pos
+            val seg = FloatArray(len + xf) { i -> (0.5 * sin(2 * PI * 300 * (p0 + i) / 48000)).toFloat() + off }
+            val o = j.add(seg); assertEquals(len, o.size); out += o.toList(); pos += len
         }
         var maxStep = 0f
         for (i in 1 until out.size) maxStep = maxOf(maxStep, abs(out[i] - out[i - 1]))
-        // 正弦本身每样本最大变化 0.5·2π·300/48000 ≈ 0.0196；直流跳 0.1 被淡化到 0.1/512 量级
+        // 正弦本身每样本最大变化 0.5·2π·300/48000 ≈ 0.0196；直流跳 0.1 被淡化到 0.1/480 量级
         assertTrue("最大相邻差 $maxStep", maxStep < 0.0196f + 0.1f / xf * 2)
         // 同内容（无偏移）时拼接结果等于原信号
-        val j2 = OverlapJoin(block, xf); val sig = { i: Int -> (0.3 * sin(i * 0.01)).toFloat() }
-        val o2 = (0 until 4).flatMap { k -> j2.add(FloatArray(block + xf) { sig(k * block + it) }).toList() }
+        val j2 = OverlapJoin(xf); val sig = { i: Int -> (0.3 * sin(i * 0.01)).toFloat() }
+        val o2 = ArrayList<Float>(); var q = 0
+        for (len in listOf(1536, 2048, 1024, 3072)) { val q0 = q; o2 += j2.add(FloatArray(len + xf) { sig(q0 + it) }).toList(); q += len }
         for (i in o2.indices) assertEquals(sig(i), o2[i], 1e-6f)
+        // 缺块：交出上一块的尾巴（覆盖下一块开头 xf 个），之后不再交叉淡化
+        val j3 = OverlapJoin(xf)
+        j3.add(FloatArray(1000 + xf) { 1f })
+        assertEquals(xf, j3.miss()!!.size)
+        assertNull(j3.miss())
+    }
+
+    @Test fun geoLagAndCut() {
+        val g = BweGeo(512, 512 * 12, 4608 - 480, 480)
+        assertEquals(4608 + 511, g.lag)                         // 106.6 ms
+        assertEquals(0L, g.cut(4608 + 511))
+        assertEquals(512L, g.cut(4608 + 512))
+        val n = BweGeo(3, 960, 0, 240)
+        assertEquals(242, n.lag)                                // 5 ms
+        assertEquals(5760L - 240, n.cut(5760))
+        // 只要求 grid 的倍数
+        assertTrue(runCatching { BweGeo(512, 1000, 32, 480) }.isFailure)
     }
 
     @Test fun guardDegrades() {
@@ -89,45 +109,114 @@ class BweDspTest {
         assertEquals(BweLevel.PLAIN, g.level)
     }
 
+    private val lavaGeo = BweGeo(512, 1024, 32, 480)            // 右侧 512，延迟 1023
+    private val novaGeo = BweGeo(3, 960, 0, 240)                // 延迟 242
+    private fun feed(s: BweStream, x16: FloatArray, chunk: Int = 1920): FloatArray {
+        val out = ArrayList<Float>(); var i = 0
+        while (i < x16.size) { val n = minOf(chunk, x16.size - i); out += s.process(x16.copyOfRange(i, i + n)).toList(); i += n }
+        return out.toFloatArray()
+    }
+
     @Test fun streamDegradesAndKeepsAudio() {
-        val geo = BweBlocks(1536, 1536, 1536)                  // 32 ms 块，便于测
         var lavaCalls = 0
         val slow = BweModel { w48, _ -> lavaCalls++; Thread.sleep(45); w48.copyOf() }
         val nova = BweModel { _, _ -> throw IllegalStateException("假模型出错") }
         val logs = ArrayList<String>()
-        val s = BweStream(mapOf(BweLevel.LAVASR to slow, BweLevel.NOVASR to nova), geo, 1536, degradeN = 3, async = false, log = { logs += it })
+        val s = BweStream(mapOf(BweLevel.LAVASR to slow, BweLevel.NOVASR to nova), mapOf(BweLevel.LAVASR to lavaGeo, BweLevel.NOVASR to novaGeo),
+            degradeN = 3, async = false, waitMax = 30.0, log = { logs += it })
+        assertEquals(1023, s.delay)
         val x16 = FloatArray(16000) { (0.3 * sin(2 * PI * 200 * it / 16000)).toFloat() }
-        val out = ArrayList<Float>()
-        var i = 0
-        while (i < x16.size) { val n = minOf(640, x16.size - i); out += s.process(x16.copyOfRange(i, i + n)).toList(); i += n }
+        val out = feed(s, x16, 640)
         assertEquals(x16.size * 3, out.size)
         assertEquals(BweLevel.PLAIN, s.level)
         assertEquals(2, s.degrades)
         assertEquals(3, lavaCalls)
+        assertEquals("降到普通重采样后不再有额外延迟", 0, s.delay)
         assertTrue(logs.joinToString(), logs.any { it.contains("LAVASR → NOVASR") } && logs.any { it.contains("NOVASR → PLAIN") })
-        // 降级后输出 ≈ 普通重采样（延迟 delay 后）：有声、没有爆音
-        val tail = out.subList(out.size / 2, out.size)
+        assertTrue(logs.joinToString(), logs.any { it.contains("已切到 NOVASR") } && logs.any { it.contains("已切到 PLAIN") })
+        // 降级后输出 ≈ 普通重采样：有声、没有爆音、跳点没有咔哒（相邻差不超过正弦本身的量级）
+        val tail = out.copyOfRange(out.size / 2, out.size)
         val rms = sqrt(tail.sumOf { (it * it).toDouble() } / tail.size)
         assertTrue("rms $rms", rms in 0.15..0.25)
-        assertTrue(tail.all { abs(it) < 0.45f })
+        assertTrue(out.all { abs(it) < 0.45f })
+        var step = 0f
+        for (i in 1 until out.size) step = maxOf(step, abs(out[i] - out[i - 1]))
+        assertTrue("最大相邻差 $step", step < 0.02f)            // 0.3·2π·200/48000 ≈ 0.008，跳点淡化另加 ≤ 0.6/480
     }
 
     @Test fun streamIdentityModelIsTransparent() {
-        // 模型原样返回输入 → 补全路 = 普通路，输出应等于「普通重采样延迟 delay 后过全通」，相邻块无跳变
-        val geo = BweBlocks(3072, 1536, 1536)
+        // 模型原样返回输入 → 补全路 = 普通路，输出应等于「普通重采样延迟 delay 后过全通」
         val id = BweModel { w48, _ -> w48.copyOf() }
-        val s = BweStream(mapOf(BweLevel.LAVASR to id), geo, 1536, async = false)
-        val ref = BweStream(emptyMap(), geo, 1536, async = false)   // 只有 PLAIN
+        val s = BweStream(mapOf(BweLevel.LAVASR to id), mapOf(BweLevel.LAVASR to lavaGeo), async = false)
+        val ref = BweStream(emptyMap(), emptyMap(), async = false)   // 只有 PLAIN，延迟 0
+        assertEquals(0, ref.delay)
         val x16 = FloatArray(24000) { (0.3 * sin(2 * PI * 330 * it / 16000)).toFloat() }
-        var e = 0.0; var i = 0
-        while (i < x16.size) {
-            val c = x16.copyOfRange(i, minOf(i + 1920, x16.size))
-            val a = s.process(c); val b = ref.process(c)
-            for (k in a.indices) e = maxOf(e, abs((a[k] - b[k]).toDouble()))
-            i += 1920
-        }
+        val a = feed(s, x16); val b = feed(ref, x16)
+        val d = s.delay
+        var e = 0.0
+        for (t in d until a.size) e = maxOf(e, abs((a[t] - b[t - d]).toDouble()))
+        for (t in 0 until d) e = maxOf(e, abs(a[t].toDouble()))
         assertTrue("恒等模型与普通路最大差 $e", e < 1e-4)
         assertEquals(0L, s.misses)
+    }
+
+    /** 补全路带一个 12 kHz 成分（相位按窗口下标，窗口起点都是 512 的倍数，块间一致） */
+    private fun hfModel(slowOn: Int = -1, slowMs: Long = 0): BweModel {
+        var real = 0
+        return BweModel { w48, _ ->
+            if (w48.any { it != 0f }) { real++; if (real == slowOn) Thread.sleep(slowMs) }
+            FloatArray(w48.size) { i -> w48[i] + 0.1f * (if (i % 4 < 2) 1f else -1f) }
+        }
+    }
+    private fun maxEnvStep(x: FloatArray, from: Int): Float {
+        // 4 样本一段取峰值，看相邻段的峰值变化（硬切 12 kHz 成分会一步跳 ~0.1）
+        var prev = -1f; var worst = 0f; var i = from
+        while (i + 4 <= x.size) { var m = 0f; for (k in i until i + 4) m = maxOf(m, abs(x[k])); if (prev >= 0) worst = maxOf(worst, abs(m - prev)); prev = m; i += 4 }
+        return worst
+    }
+
+    @Test fun missFadesOutInsteadOfCutting() {
+        // 异步：第 3 块算 300 ms，超过等待上限 → 断流；高频应在尾巴长度内淡出、之后淡入，不硬切
+        val s = BweStream(mapOf(BweLevel.LAVASR to hfModel(3, 300)), mapOf(BweLevel.LAVASR to lavaGeo), async = true, waitMin = 5.0, waitMax = 40.0)
+        val x16 = FloatArray(16000 * 2) { 1e-4f }               // 几乎静音的输入：输出只剩补全的高频成分
+        val out = feed(s, x16)
+        s.close()
+        assertTrue("断流 ${s.misses}", s.misses >= 1)
+        val st = maxEnvStep(out, s.delay)
+        assertTrue("高频包络最大跳变 $st", st < 0.02f)
+    }
+
+    @Test fun levelSwitchDropsDelayWithoutClick() {
+        // LavaSR 太慢降到 NovaSR：延迟从 1023 降到 242，跳点交叉淡化
+        val slowLava = BweModel { w48, _ -> Thread.sleep(35); w48.copyOf() }
+        val nova = BweModel { w48, _ -> w48.copyOf() }
+        val logs = ArrayList<String>()
+        val s = BweStream(mapOf(BweLevel.LAVASR to slowLava, BweLevel.NOVASR to nova), mapOf(BweLevel.LAVASR to lavaGeo, BweLevel.NOVASR to novaGeo),
+            degradeN = 2, async = false, waitMax = 20.0, log = { logs += it })
+        val x16 = FloatArray(16000 * 2) { (0.3 * sin(2 * PI * 330 * it / 16000)).toFloat() }
+        val out = feed(s, x16)
+        assertEquals(x16.size * 3, out.size)
+        assertEquals(BweLevel.NOVASR, s.level)
+        assertEquals(242, s.delay)
+        assertTrue(logs.joinToString(), logs.any { it.contains("额外延迟 21 → 5ms") })
+        var step = 0f
+        for (i in 1 until out.size) step = maxOf(step, abs(out[i] - out[i - 1]))
+        assertTrue("最大相邻差 $step", step < 0.02f)
+        // 切换后与普通路（延迟 242）一致
+        val ref = feed(BweStream(emptyMap(), emptyMap(), async = false), x16)
+        var e = 0.0
+        for (t in out.size / 2 until out.size) e = maxOf(e, abs((out[t] - ref[t - 242]).toDouble()))
+        assertTrue("切换后与普通路差 $e", e < 1e-3)
+    }
+
+    @Test fun resetKeepsLevelDelay() {
+        val id = BweModel { w48, _ -> w48.copyOf() }
+        val s = BweStream(mapOf(BweLevel.NOVASR to id), mapOf(BweLevel.NOVASR to novaGeo), async = false)
+        assertEquals(BweLevel.NOVASR, s.level); assertEquals(242, s.delay)
+        feed(s, FloatArray(4000) { 0.1f }); s.reset()
+        val o = s.process(FloatArray(1920) { 0.2f })
+        assertEquals(5760, o.size)
+        for (t in 0 until 242) assertEquals(0f, o[t], 0f)      // 开头 delay 个样本静音
     }
 
     @Test fun offlineLengthAndIdentity() {

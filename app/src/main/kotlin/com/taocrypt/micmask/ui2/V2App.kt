@@ -3426,7 +3426,8 @@ private fun BweSettings(vm: MainViewModel) {
     val ask by vm.bweAsk.collectAsStateWithLifecycle()
     val size = remember(gen, stage) { vm.bweModelBytes() }
     SwitchPreference(checked = on, onCheckedChange = { vm.setBweOn(it) }, title = tr("高频补全"),
-        summary = tr("只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关，改动在下次开始变声时生效", com.taocrypt.micmask.BweSr.RT_DELAY_MS))
+        summary = tr("只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关，改动在下次开始变声时生效",
+            com.taocrypt.micmask.BweSr.rtDelayMs(com.taocrypt.micmask.BweSr.Engine.entries.getOrElse(eng) { com.taocrypt.micmask.BweSr.Engine.AUTO }, com.taocrypt.micmask.BweSr.Prec.entries.getOrElse(prec) { com.taocrypt.micmask.BweSr.Prec.AUTO })))
     if (on) {
         GlassDropdownPreference(items = listOf(tr("自动"), "LavaSR", "NovaSR"), selectedIndex = eng, title = tr("引擎"),
             summary = when (eng) {

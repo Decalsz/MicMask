@@ -1,7 +1,7 @@
 package com.taocrypt.micmask
 
 import micmask.core.Resample3
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -10,177 +10,286 @@ import java.util.concurrent.atomic.AtomicInteger
 enum class BweLevel { LAVASR, NOVASR, PLAIN }
 
 /**
- * 一个高频补全模型：输入块窗口（48 kHz 波形 [win48]、对应的 16 kHz 波形 [win16]，二者覆盖同一段时间），
- * 返回与 [win48] 等长、对齐的 48 kHz 波形（只取其 8 kHz 以上）。
+ * 一个高频补全模型：输入块窗口（48 kHz 波形 [win48]、对应的 16 kHz 波形 [win16]，二者覆盖同一段时间；
+ * 几何不是 3 对齐时 [win16] 为空，只给不需要它的 LavaSR），返回与 [win48] 等长、对齐的 48 kHz 波形（只取其 8 kHz 以上）。
  */
 fun interface BweModel { fun run(win48: FloatArray, win16: FloatArray): FloatArray }
 
 /**
  * 实时高频补全（纯 JVM，不依赖 Android / ORT；模型由 [models] 注入，BweSr 给的是 ORT 版，单测给假模型）。
  *
- * 用法：代替 MeanVc2Live.loop() 里的 up.process(y16)。[process] 每次返回 3 × 输入个 48 kHz 样本，整体比输入晚固定的 [delay] 个样本
- * （块长 + 交叉淡化 + 右侧上下文 + 余量），开头那段输出静音。
- *  - 低频：MeanVC2 输出经 Resample3.Up 到 48 kHz 的那一路（延迟 [delay]）走 LR4 低通；
- *  - 高频：每凑够一块（[geo]：块长、两侧上下文、交叉淡化）就把窗口交给后台线程跑模型，结果按 [OverlapJoin] 拼接后走 LR4 高通；
- *    到输出时间该块还没算完（断流）或已降到 PLAIN，就用普通重采样那一路顶上（高通后几乎为 0），HF 增益 10 ms 渐变，不咔哒。
- *  - 降级：后台线程按 [BweGuard] 判断，连续 [degradeN] 块耗时超过块长（或出错）降一级 LavaSR → NovaSR → 普通重采样；
- *    低频路一直在，降级不影响变声、也不改变延迟。
+ * 用法：代替 MeanVC2Live.loop() 里的 up.process(y16)。[process] 每次返回 3 × 输入个 48 kHz 样本，比输入晚 [delay] 个样本，开头那段输出静音。
+ *  - 分块跟着来块走（[BweGeo]）：MeanVC2 每 120 ms 才出一批，固定块长 + 样本域余量没用——小于一批的余量买不到计算时间，
+ *    块还是在同一次调用里就要用。所以每次调用把新到齐的整帧作为一块交给后台线程，本次输出就要用它，在调用里等它算完。
+ *    延迟 = 几何 [BweGeo.lag]（右侧延伸 + 取整，样本域，固定）+ 墙钟上的等待（≈ 每块耗时）。
+ *  - 等待上限按实测自适应：最近 30 块耗时的 p95 + [waitPad]，夹在 [waitMin]..[waitMax]；开流时后台先各跑 3 次预热给初值。
+ *    超过上限这块就按普通重采样出（断流，高频在 10 ms 内淡出，不咔哒），不拖住变声线程。
+ *  - 低频：MeanVC2 输出经 Resample3.Up 到 48 kHz 的那一路，只延迟到与高频对齐（[delay]），走 LR4 低通；高频走 LR4 高通。
+ *  - 降级：后台线程按 [BweGuard] 判断，连续 [degradeN] 块耗时超过 [waitMax]（或出错）降一级 LavaSR → NovaSR → 普通重采样。
+ *    降级时先把高频在 10 ms 内淡出，再把输出时间轴往前跳到新级别的延迟（丢掉多出来的缓冲，跳点 10 ms 交叉淡化），
+ *    所以降到 NovaSR / 普通重采样后延迟跟着降下来。
  * [async]=false 时模型在 [process] 里同步跑（单测用）。
  */
 class BweStream(
     models: Map<BweLevel, BweModel>,
-    val geo: BweBlocks,
-    /** 输出比「块到齐」再多等的样本数（48 kHz），给后台线程算这块的时间 */
-    margin: Int,
+    /** 各级别的几何（缺的级别不可用） */
+    private val geos: Map<BweLevel, BweGeo>,
     private val degradeN: Int = 3,
     private val async: Boolean = true,
-    /** 在途块还没算完时，输出线程最多等它这么久（ms），超时算断流 */
-    private val waitMs: Long = 40,
+    /** 等待上限：p95 + pad，夹在 min..max（ms） */
+    private val waitPad: Double = 15.0,
+    private val waitMin: Double = 10.0,
+    val waitMax: Double = 50.0,
+    /** 开流预热用的典型块长（48 kHz 样本，MeanVC2 一批 120 ms） */
+    warmBlock: Int = 5760,
     private val log: (String) -> Unit = {},
 ) : AutoCloseable {
-    private val models = models.filterKeys { it != BweLevel.PLAIN }
+    private val models = models.filter { it.key != BweLevel.PLAIN && geos.containsKey(it.key) }
     private val guard = BweGuard(BweLevel.entries.filter { it == BweLevel.PLAIN || it in this.models }, degradeN)
-    /** 额外延迟（48 kHz 样本） */
-    val delay: Int = geo.block + geo.xfade + geo.ctx + margin
-    val blockMs: Double get() = geo.block * 1000.0 / BweDsp.SR
     @Volatile var level: BweLevel = guard.level; private set
+    private var geo: BweGeo? = geos[level]?.takeIf { level != BweLevel.PLAIN }
+    /** 额外延迟（48 kHz 样本，样本域；墙钟等待另计，见 [stats]） */
+    @Volatile var delay: Int = geo?.lag ?: 0; private set
+    val delayMs get() = delay * 1000 / BweDsp.SR
 
     private val up = Resample3.Up()
     private val lr = LinkwitzRiley4()
-    private val join = OverlapJoin(geo.block, geo.xfade)
+    private var join = OverlapJoin(geo?.xf ?: 1)
     private val in48 = Hist(); private val in16 = Hist()
-    private var nextJob = 0L                 // 下一个要提交的块
+    private var cut = 0L                     // 已提交到的位置（下一块的起点）
     private var outPos = -delay.toLong()     // 下一个输出样本在输入时间轴上的位置
-    private var curBlock = Long.MIN_VALUE    // 当前输出所在块
-    private var curHf: FloatArray? = null
     private var g = 0f                       // HF 增益（0 = 普通重采样，1 = 补全）
-    private val gStep = 1f / (BweDsp.SR / 100)
+    private val gStep = 1f / XF_SMOOTH
 
-    private class Result(val gen: Int, val seg: FloatArray?)
-    private val results = ConcurrentHashMap<Long, Result>()
-    private val inflight = ConcurrentHashMap<Long, Int>()
+    /** 一块：[a, b)，后台算完后 seg = 拼接前的 (b-a)+xf 个样本 */
+    private class Block(val a: Long, val b: Long, val gen: Int, val t0: Long) {
+        @Volatile var seg: FloatArray? = null
+        val done = CountDownLatch(1)
+    }
+    private val queue = ArrayDeque<Block>()
+    private var cur: Block? = null
+    private var curHf: FloatArray? = null    // 当前块拼接后的高频（cur 覆盖的 b-a 个）
+    private var fade: FloatArray? = null     // 缺块时上一块的尾巴（覆盖本块开头），拿来淡出
+    private val inflight = AtomicInteger(0)
     private val gen = AtomicInteger(0)
     private val exec = if (async) Executors.newSingleThreadExecutor { r -> Thread(r, "bwe-sr").apply { isDaemon = true; priority = Thread.NORM_PRIORITY } } else null
+
+    // 降级跳转
+    @Volatile private var pending: BweLevel? = null
+    private var jumpLeft = 0
+    private var jumpDelta = 0L
 
     // 统计（给日志）
     @Volatile var blocks = 0L; private set
     @Volatile var misses = 0L; private set
     @Volatile var degrades = 0; private set
-    private val times = ArrayDeque<Double>()
+    private val times = ArrayDeque<Double>()     // 当前级别最近 30 块耗时
+    private val waits = ArrayDeque<Double>()     // 输出线程在调用里等了多久
     @Volatile private var maxMs = 0.0
+    @Volatile var waitBudgetMs = waitMax; private set
+
+    init {
+        // 预热：各模型按典型窗口跑 3 次，给等待上限初值（同时让 ORT 把内核准备好，第一块不慢）
+        if (exec != null) for ((lv, m) in this.models) {
+            val gg = geos[lv] ?: continue
+            exec.execute {
+                val w = gg.ctxL + warmBlock / gg.grid * gg.grid + gg.right
+                val w48 = FloatArray(w); val w16 = if (gg.grid % 3 == 0) FloatArray(w / 3) else EMPTY
+                val ts = ArrayList<Double>()
+                repeat(3) { val t0 = System.nanoTime(); runCatching { m.run(w48, w16) }; ts += (System.nanoTime() - t0) / 1e6 }
+                if (lv == level) { synchronized(times) { ts.drop(1).forEach { times.addLast(it) } }; updateBudget() }
+                log("高频补全：预热 ${lv.name} 窗口 ${w * 1000 / BweDsp.SR}ms × 3：${ts.joinToString("/") { "%.0f".format(it) }}ms，等待上限 ${"%.0f".format(waitBudgetMs)}ms")
+            }
+        }
+    }
 
     /** 输入 16 kHz（MeanVC2 输出），返回 3 × 输入个 48 kHz 样本 */
     fun process(y16: FloatArray): FloatArray {
+        pending?.let { if (g == 0f) jump(it) }
         val y48 = up.process(y16)
         in48.append(y48); in16.append(y16)
-        // 够一块就提交
-        while (in48.end >= geo.needInput(nextJob)) { submit(nextJob); nextJob++ }
+        submitNew()
         val out = FloatArray(y48.size)
+        val pend = pending != null
         for (i in out.indices) {
             val p = outPos + i
-            val k = Math.floorDiv(p, geo.block.toLong())
-            if (k != curBlock) { curBlock = k; curHf = resolve(k) }
-            val plain = in48.get(p)
-            val hf = curHf
-            val target = if (hf != null) 1f else 0f
-            if (g < target) g = minOf(target, g + gStep) else if (g > target) g = maxOf(target, g - gStep)
-            val h = if (hf != null) hf[(p - k * geo.block).toInt()] else plain
-            val hpIn = g * h + (1 - g) * plain
+            var plain = in48.get(p)
+            if (jumpLeft > 0) {     // 降级跳转：旧时间轴 → 新时间轴交叉淡化
+                val w = 1f - (jumpLeft - 0.5f) / XF_SMOOTH
+                plain = w * plain + (1 - w) * in48.get(p - jumpDelta); jumpLeft--
+            }
+            val hf = hfAt(p)
+            val hpIn: Float
+            if (hf != null && !hf.isNaN()) {
+                val target = if (pend) 0f else 1f
+                if (g < target) g = minOf(target, g + gStep) else if (g > target) g = maxOf(target, g - gStep)
+                hpIn = g * hf + (1 - g) * plain
+            } else {
+                // 缺块：有上一块的尾巴就用它在尾巴长度内淡出；没有就是普通路（g 已是 0）
+                val f = fade; val c = cur
+                if (f != null && c != null && p - c.a < f.size) {
+                    val j = (p - c.a).toInt(); val w = minOf(g, 1f - (j + 0.5f) / f.size).coerceAtLeast(0f)
+                    hpIn = w * f[j] + (1 - w) * plain
+                    if (j == f.size - 1) g = 0f
+                } else { g = 0f; hpIn = plain }
+            }
             out[i] = lr.low(plain) + lr.high(hpIn)
         }
         outPos += out.size
-        // 留下：还要输出的部分与下一个窗口的起点
-        val keepFrom = minOf(outPos, geo.winStart(nextJob))
-        in48.trim(keepFrom); in16.trim(keepFrom / 3)
+        // 留下：还要输出的部分、跳转淡化要读的旧时间轴、下一个窗口的起点
+        val gg = geo
+        var keepFrom = outPos - (if (jumpLeft > 0) jumpDelta else 0L)
+        if (gg != null) keepFrom = minOf(keepFrom, cut - gg.ctxL)
+        in48.trim(keepFrom); in16.trim(Math.floorDiv(keepFrom, 3L))
         return out
     }
 
-    private fun submit(k: Long) {
-        if (level == BweLevel.PLAIN) return
-        if (inflight.size >= 2) { log("高频补全：后台还有 ${inflight.size} 块没算完，块 $k 跳过"); return }
-        val s0 = geo.winStart(k)
-        val w48 = in48.copy(s0, geo.window)
-        val w16 = in16.copy(s0 / 3, geo.window / 3)
+    /** 新到齐的部分作为一块提交 */
+    private fun submitNew() {
+        val gg = geo ?: return
+        if (level == BweLevel.PLAIN || pending != null) return
+        val c = gg.cut(in48.end)
+        if (c <= cut) return
+        val a = cut; val b = c; cut = c
+        if (b <= outPos) return     // 整块已经输出过了，不算
         val my = gen.get()
-        inflight[k] = my
+        val blk = Block(a, b, my, System.nanoTime())
+        queue.addLast(blk)
+        // 后台积压：这块按缺块处理（入队但不算，输出时高频照常淡出）
+        if (inflight.get() >= 2) { blk.done.countDown(); log("高频补全：后台还有 ${inflight.get()} 块没算完，[${a * 1000 / BweDsp.SR}ms] 这块跳过"); return }
+        val len = (b - a).toInt()
+        val s0 = a - gg.ctxL
+        val win = gg.ctxL + len + gg.right
+        val w48 = in48.copy(s0, win)
+        val w16 = if (gg.grid % 3 == 0 && s0 % 3 == 0L) in16.copy(s0 / 3, win / 3) else EMPTY
+        val m = models[level]
+        val lv = level
+        inflight.incrementAndGet()
         val job = Runnable {
             try {
-                val lv = guard.level
-                val m = models[lv]
-                var seg: FloatArray? = null
-                if (m != null) {
+                if (m != null && gen.get() == my) {
                     val t0 = System.nanoTime()
                     try {
                         val y = m.run(w48, w16)
                         require(y.size == w48.size) { "模型输出 ${y.size} 个样本，应为 ${w48.size}" }
-                        seg = geo.keep(y)
+                        blk.seg = gg.keep(y, len)
                         val ms = (System.nanoTime() - t0) / 1e6
                         note(ms)
-                        guard.onBlock(ms, blockMs)?.let { nl -> degraded(lv, nl, "连续 $degradeN 块耗时超过块长 ${"%.0f".format(blockMs)}ms（最近 ${"%.0f".format(ms)}ms）") }
+                        guard.onBlock(ms, waitMax)?.let { nl -> degraded(lv, nl, "连续 $degradeN 块耗时超过 ${"%.0f".format(waitMax)}ms（最近 ${"%.0f".format(ms)}ms）") }
                     } catch (t: Throwable) {
                         if (t is InterruptedException) throw t
                         guard.onError()?.let { nl -> degraded(lv, nl, "出错：${t.message ?: t.javaClass.simpleName}") }
                     }
                 }
-                if (gen.get() == my) results[k] = Result(my, seg)
-            } finally { inflight.remove(k) }
+            } catch (_: InterruptedException) { Thread.currentThread().interrupt()   // close() 时打断，安静退出
+            } finally { inflight.decrementAndGet(); blk.done.countDown() }
         }
         if (exec != null) exec.execute(job) else job.run()
     }
 
+    /** p 处补全后的高频；该处没有补全（缺块 / 普通重采样）返回 null */
+    private fun hfAt(p: Long): Float? {
+        var c = cur
+        if (c == null || p >= c.b) {
+            // 换块：丢掉已过去的
+            c = null; curHf = null; fade = null
+            while (queue.isNotEmpty() && queue.first().b <= p) { queue.removeFirst(); join.drop() }
+            val nx = queue.firstOrNull()
+            if (nx != null && nx.a <= p) {
+                queue.removeFirst(); c = nx
+                val seg = resolve(nx)
+                if (seg != null) curHf = join.add(seg) else { fade = join.miss(); if (nx.gen == gen.get()) misses++ }
+            } else join.drop()
+            cur = c
+        }
+        if (c == null) return null
+        val h = curHf ?: return null
+        return h[(p - c.a).toInt()]
+    }
+
+    /** 在调用里等这块算完，最多等到提交后 [waitBudgetMs] */
+    private fun resolve(b: Block): FloatArray? {
+        if (b.gen != gen.get()) return null
+        if (b.done.count > 0) {
+            val t0 = System.nanoTime()
+            val leftNs = b.t0 + (waitBudgetMs * 1e6).toLong() - t0
+            if (leftNs > 0) runCatching { b.done.await(leftNs, TimeUnit.NANOSECONDS) }
+            val w = (System.nanoTime() - t0) / 1e6
+            synchronized(waits) { waits.addLast(w); while (waits.size > 30) waits.removeFirst() }
+        } else synchronized(waits) { waits.addLast(0.0); while (waits.size > 30) waits.removeFirst() }
+        return b.seg
+    }
 
     private fun degraded(from: BweLevel, to: BweLevel, why: String) {
-        level = to; degrades++
+        degrades++
+        pending = to
         log("高频补全：降级 ${from.name} → ${to.name}（$why），不影响变声")
+    }
+
+    /** 降级落地（高频已淡出到 0）：输出时间轴前跳到新级别的延迟，丢掉多出来的缓冲 */
+    private fun jump(to: BweLevel) {
+        pending = null
+        val ng = geos[to]?.takeIf { to != BweLevel.PLAIN && to in models }
+        val nd = ng?.lag ?: 0
+        val d = delay - nd
+        val oldMs = delayMs
+        gen.incrementAndGet()
+        queue.clear(); cur = null; curHf = null; fade = null
+        level = to; geo = ng
+        if (d > 0) { outPos += d; jumpLeft = XF_SMOOTH; jumpDelta = d.toLong(); delay = nd }
+        if (ng != null) { join = OverlapJoin(ng.xf); cut = Math.floorDiv(outPos, ng.grid.toLong()) * ng.grid }
+        synchronized(times) { times.clear() }
+        waitBudgetMs = waitMax
+        log("高频补全：已切到 ${to.name}，额外延迟 $oldMs → ${delayMs}ms（丢弃 ${maxOf(0, d) * 1000 / BweDsp.SR}ms 缓冲，跳点交叉淡化 ${XF_SMOOTH * 1000 / BweDsp.SR}ms）")
     }
 
     private fun note(ms: Double) {
         synchronized(times) { times.addLast(ms); while (times.size > 30) times.removeFirst() }
         if (ms > maxMs) maxMs = ms
         blocks++
+        updateBudget()
     }
 
-    /** 块 k 的补全结果（拼接后 block 个样本）；没有（PLAIN / 缺失）返回 null */
-    private fun resolve(k: Long): FloatArray? {
-        if (k < 0) { join.drop(); return null }
-        // 丢掉过期结果
-        results.keys.filter { it < k }.forEach { results.remove(it) }
-        var r = results.remove(k)
-        if (r == null && inflight.containsKey(k) && waitMs > 0) {
-            val until = System.nanoTime() + waitMs * 1_000_000
-            while (r == null && inflight.containsKey(k) && System.nanoTime() < until) { Thread.sleep(1); r = results.remove(k) }
-            if (r == null) r = results.remove(k)
-        }
-        val seg = r?.takeIf { it.gen == gen.get() }?.seg
-        if (seg == null) {
-            if (r == null && k < nextJob && level != BweLevel.PLAIN) { misses++ }
-            join.drop(); return null
-        }
-        return join.add(seg)
+    private fun updateBudget() {
+        val l = synchronized(times) { times.toList().sorted() }
+        if (l.isEmpty()) return
+        val p95 = l[((l.size - 1) * 0.95).toInt()]
+        waitBudgetMs = (p95 + waitPad).coerceIn(waitMin, waitMax)
     }
 
-    /** 最近一段的统计：块数、耗时 p50 / 最长、断流、级别 */
+    /** 最近一段的统计：块数、耗时 p50 / 最长、调用内等待 p50 / p95、等待上限、断流、级别、延迟 */
     fun stats(): String {
         val l = synchronized(times) { times.toList().sorted() }
-        val p50 = if (l.isEmpty()) 0.0 else l[(l.size - 1) / 2]
-        val s = "高频补全 ${level.name} 块=$blocks 块耗时p50=${"%.0f".format(p50)}ms 最长=${"%.0f".format(maxMs)}ms（块长 ${"%.0f".format(blockMs)}ms） 断流=$misses 降级=$degrades 额外延迟=${delay * 1000 / BweDsp.SR}ms"
+        val w = synchronized(waits) { waits.toList().sorted() }
+        fun q(x: List<Double>, f: Double) = if (x.isEmpty()) 0.0 else x[((x.size - 1) * f).toInt()]
+        val s = "高频补全 ${level.name} 块=$blocks 块耗时p50=${"%.0f".format(q(l, .5))}ms 最长=${"%.0f".format(maxMs)}ms " +
+            "等待p50=${"%.0f".format(q(w, .5))}ms p95=${"%.0f".format(q(w, .95))}ms 上限=${"%.0f".format(waitBudgetMs)}ms 断流=$misses 降级=$degrades 额外延迟=${delayMs}ms+等待"
         maxMs = 0.0
         return s
     }
+    /** 调用内等待的 p50（ms），给 perf 的延迟估计 */
+    fun waitP50(): Long = synchronized(waits) { val x = waits.toList().sorted(); if (x.isEmpty()) 0L else x[(x.size - 1) / 2].toLong() }
 
-    /** 重新开始（静音后再开口）：清掉内容，延迟不变（开头 [delay] 个样本输出静音） */
+    /** 重新开始（静音后再开口）：清掉内容，延迟按当前级别（开头 [delay] 个样本输出静音） */
     fun reset() {
         gen.incrementAndGet()
-        results.clear()
-        up.reset(); lr.reset(); join.drop()
+        pending?.let { p -> pending = null; val ng = geos[p]?.takeIf { p != BweLevel.PLAIN && p in models }; level = p; geo = ng; delay = ng?.lag ?: 0 }
+        queue.clear(); cur = null; curHf = null; fade = null
+        up.reset(); lr.reset(); join = OverlapJoin(geo?.xf ?: 1)
         in48.clear(); in16.clear()
-        nextJob = 0; outPos = -delay.toLong(); curBlock = Long.MIN_VALUE; curHf = null; g = 0f
+        cut = 0; outPos = -delay.toLong(); g = 0f; jumpLeft = 0; jumpDelta = 0
     }
 
     override fun close() {
         gen.incrementAndGet()
         exec?.shutdownNow()
         runCatching { exec?.awaitTermination(2, TimeUnit.SECONDS) }
+    }
+
+    companion object {
+        /** 高频淡入淡出、降级跳点交叉淡化：10 ms */
+        const val XF_SMOOTH = 480
+        private val EMPTY = FloatArray(0)
     }
 
     /** 按绝对下标存的输入历史（下标 < 0 或已裁掉的位置读作 0） */

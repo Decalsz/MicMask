@@ -203,19 +203,25 @@ class LinkwitzRiley4(fs: Int = BweDsp.SR, fc: Double = 8000.0) {
 }
 
 /**
- * 分块拼接：每块交来 block + xfade 个样本（覆盖 [s, s+block+xfade)），前 xfade 个与上一块留下的尾巴线性交叉淡化
- * （两块内容高度相关，线性增益和为 1 不鼓包），输出 block 个；尾巴留给下一块。上一块缺失时直接用本块。
+ * 分块拼接：每块交来 len + xfade 个样本（覆盖 [a, a+len+xfade)，len 每块可以不同），前 xfade 个与上一块留下的尾巴
+ * 线性交叉淡化（两块内容高度相关，线性增益和为 1 不鼓包），输出 len 个；尾巴留给下一块。上一块缺失时直接用本块。
  */
-class OverlapJoin(val block: Int, val xfade: Int) {
+class OverlapJoin(val xfade: Int) {
     private var tail: FloatArray? = null
     fun add(seg: FloatArray): FloatArray {
-        require(seg.size == block + xfade) { "块长应为 ${block + xfade}，实际 ${seg.size}" }
-        val out = seg.copyOf(block)
-        tail?.let { t -> for (i in 0 until xfade) { val w = (i + 0.5f) / xfade; out[i] = t[i] * (1 - w) + seg[i] * w } }
-        tail = seg.copyOfRange(block, block + xfade)
+        require(seg.size > xfade) { "块长应大于淡化长度 $xfade，实际 ${seg.size}" }
+        val n = seg.size - xfade
+        val out = seg.copyOf(n)
+        tail?.let { t -> for (i in 0 until minOf(xfade, n)) { val w = (i + 0.5f) / xfade; out[i] = t[i] * (1 - w) + seg[i] * w } }
+        tail = seg.copyOfRange(n, seg.size)
         return out
     }
-    /** 下一块与上一块不连续（上一块缺失）时调用，不做交叉淡化 */
+    /**
+     * 本块缺失（没算完 / 出错）：交出上一块留下的尾巴（覆盖本块开头 xfade 个样本），调用方拿它把高频在 xfade 内淡出，
+     * 不在块边界硬切。没有尾巴返回 null。之后不再有尾巴（下一块不做交叉淡化，由增益渐变接上）。
+     */
+    fun miss(): FloatArray? { val t = tail; tail = null; return t }
+    /** 下一块与上一块不连续时调用，不做交叉淡化 */
     fun drop() { tail = null }
 }
 
@@ -242,23 +248,21 @@ class BweGuard<T>(private val levels: List<T>, private val n: Int = 3) {
 }
 
 /**
- * 实时 / 离线共用的分块几何（48 kHz 样本）。块 [s, s+block) 的模型窗口是 [s-ctx, s+block+xfade+ctx)，
+ * 离线整段的固定分块几何（48 kHz 样本）。块 [s, s+block) 的模型窗口是 [s-ctx, s+block+xfade+ctx)，
  * 结果取 [ctx, ctx+block+xfade) 交给 [OverlapJoin]。block、xfade、ctx 都是 1536（= 512 的帧长 × 3 倍采样率）的倍数，
- * 这样 48 kHz 窗口与 16 kHz（NovaSR 输入）窗口、梅尔帧都对得齐。
+ * 这样 48 kHz 窗口与 16 kHz（NovaSR 输入）窗口、梅尔帧都对得齐。实时用 [BweGeo]（跟着来块动态分块）。
  */
 class BweBlocks(val block: Int, val ctx: Int, val xfade: Int) {
     init { require(block % 1536 == 0 && ctx % 1536 == 0 && xfade % 1536 == 0 && block >= xfade) { "块长 / 上下文 / 淡化须为 1536 的倍数" } }
     val window get() = block + xfade + 2 * ctx
     fun winStart(k: Long) = k * block - ctx
-    /** 块 k 的窗口全部到齐所需的输入样本数 */
-    fun needInput(k: Long) = k * block + block + xfade + ctx
     /** 窗口结果里要的那段 */
     fun keep(win: FloatArray) = win.copyOfRange(ctx, ctx + block + xfade)
 
     /** 离线整段：x 之外按 0；[model] 输入 48 kHz 窗口返回同长 48 kHz（只用其高频）。返回长度 = x.size */
     fun runAll(x: FloatArray, model: (start: Long, win: FloatArray) -> FloatArray, progress: (Float) -> Unit = {}): FloatArray {
         val out = FloatArray(x.size)
-        val join = OverlapJoin(block, xfade)
+        val join = OverlapJoin(xfade)
         val nb = ((x.size + block - 1) / block).toLong()
         for (k in 0 until nb) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
@@ -271,4 +275,28 @@ class BweBlocks(val block: Int, val ctx: Int, val xfade: Int) {
         }
         return out
     }
+}
+
+/**
+ * 实时分块几何（48 kHz 样本，一个级别一份）。实时不用固定块长：每次 [BweStream.process] 来一批（MeanVC2 每 120 ms 一批），
+ * 就把「已到齐、扣掉右侧 [right] 后、按 [grid] 取整」的部分作为一块 [a, b)，模型窗口 [a-ctxL, b+xf+ctxR)，
+ * 结果取 [ctxL, ctxL+(b-a)+xf) 交给 [OverlapJoin]。块长不进延迟，延迟只有 [lag] = 右侧延伸 + 取整（再加墙钟上等这块算完的时间）。
+ *  - LavaSR：grid 512（梅尔帧移）。所有窗口必须落在同一帧网格上：沙箱实测窗口错开非 512 整数倍时，与整段结果的高频几乎不相关
+ *    （fp16 LSD 3.4 dB、SNR −3 dB），所以 ctxL 与 xf+ctxR 都要 512 的倍数。
+ *  - NovaSR：grid 3（16 kHz 对齐），波形卷积、感受野很小，不需要帧网格。
+ */
+class BweGeo(val grid: Int, val ctxL: Int, val ctxR: Int, val xf: Int) {
+    init {
+        require(grid >= 1 && ctxL >= 0 && ctxR >= 0 && xf > 0) { "参数须为非负、淡化 > 0" }
+        require(ctxL % grid == 0 && (xf + ctxR) % grid == 0) { "左上下文与 淡化+右上下文 须为 $grid 的倍数" }
+    }
+    /** 块右边还要等的输入：淡化 + 右上下文 */
+    val right get() = xf + ctxR
+    /** 输出比输入晚的样本数：右侧延伸 + 网格取整最多差的 grid-1 */
+    val lag get() = right + grid - 1
+    /** 输入到 [end] 时，块可以切到哪（grid 的倍数） */
+    fun cut(end: Long) = Math.floorDiv(end - right, grid.toLong()) * grid
+    /** 窗口里要的那段 */
+    fun keep(win: FloatArray, len: Int) = win.copyOfRange(ctxL, ctxL + len + xf)
+    val ms get() = "左 ${ctxL * 1000 / BweDsp.SR}ms / 右 ${ctxR * 1000 / BweDsp.SR}ms / 淡化 ${xf * 1000 / BweDsp.SR}ms"
 }
