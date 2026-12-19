@@ -2720,6 +2720,15 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             FoldContent(!f) { RepoSetting(vm, st) }
         }
     }
+    item {
+        var f by rememberFold("adv")
+        val gen = vm.bweGen.intValue
+        val on = remember(gen) { vm.bweOn() }
+        Column {
+            FoldTitle("adv", tr("高级"), if (on) tr("高频补全开") else tr("高频补全关"), f) { f = it }
+            FoldContent(!f) { Card(Modifier.fillMaxWidth().padding(PagePad)) { BweSettings(vm) } }
+        }
+    }
     item { SmallTitle(tr("其他")) }
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
@@ -3399,5 +3408,77 @@ internal fun MagiskAlphaWarning(modifier: Modifier = Modifier) {
         Text(tr("⚠ 高风险：可能卡开机"), fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = red)
         Text(tr("检测到这台手机是安卓 13 以下，并且在用 Magisk Alpha。近期刷入 MicMask 模块后卡开机、卡 fastboot 的反馈基本都是这个组合。\n\n建议先换用官方 Magisk 或 KernelSU 再刷；一定要刷的话，请先备份数据，并确认会用救砖方法（开机看到厂商 logo 时一直按住「音量下」进管理器安全模式，再在管理器里删除 MicMask 模块）。"),
             fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+
+/**
+ * 设置「高级」：MeanVC2 高频补全（默认关）。开开关时弹窗写明要下载的大小（仓库清单实际值，取不到写估计值）与 Apache-2.0 署名。
+ * 引擎：自动 / LavaSR / NovaSR；LavaSR 精度：自动（实时 int8、离线 fp16）/ fp16 / int8。
+ */
+@Composable
+private fun BweSettings(vm: MainViewModel) {
+    val gen = vm.bweGen.intValue
+    val on = remember(gen) { vm.bweOn() }
+    val eng = remember(gen) { vm.bweEngine() }
+    val prec = remember(gen) { vm.bwePrec() }
+    val stage by vm.bweStage.collectAsStateWithLifecycle()
+    val ask by vm.bweAsk.collectAsStateWithLifecycle()
+    val size = remember(gen, stage) { vm.bweModelBytes() }
+    SwitchPreference(checked = on, onCheckedChange = { vm.setBweOn(it) }, title = tr("高频补全"),
+        summary = tr("只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关，改动在下次开始变声时生效", com.taocrypt.micmask.BweSr.RT_DELAY_MS))
+    if (on) {
+        GlassDropdownPreference(items = listOf(tr("自动"), "LavaSR", "NovaSR"), selectedIndex = eng, title = tr("引擎"),
+            summary = when (eng) {
+                1 -> tr("只用 LavaSR，手机跟不上时改为普通重采样")
+                2 -> tr("只用 NovaSR：模型很小、更省电，高频效果弱一些")
+                else -> tr("优先 LavaSR，手机跟不上时依次换成 NovaSR、普通重采样")
+            }, onSelectedIndexChange = { vm.setBweEngine(it) })
+        if (eng != 2) GlassDropdownPreference(items = listOf(tr("自动"), "fp16", "int8"), selectedIndex = prec, title = tr("LavaSR 精度"),
+            summary = when (prec) {
+                1 -> tr("实时和整段处理都用 fp16：音质更好，实时更耗电")
+                2 -> tr("实时和整段处理都用 int8：最省电，高频细节差一些")
+                else -> tr("实时变声用 int8（省电），录播转换和试听用 fp16（音质更好）")
+            }, onSelectedIndexChange = { vm.setBwePrec(it) })
+    }
+    stage?.let { st ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(st, Modifier.weight(1f), fontSize = 14.sp, color = Summary)
+            Text(tr("取消"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.bweCancelDownload() }.padding(4.dp), fontSize = 14.sp,
+                color = MiuixTheme.colorScheme.primary)
+        }
+    }
+    if (size > 0 && stage == null) {
+        var del by remember { mutableStateOf(false) }
+        ArrowPreference(title = tr("删除高频补全模型"), summary = tr("已下载 {0}，删除后高频补全自动关闭", com.taocrypt.micmask.SizeFmt.of(size)), onClick = { del = true })
+        if (del) WindowDialog(show = true, title = tr("删除高频补全模型"), onDismissRequest = { del = false }) {
+            Text(tr("删除已下载的 LavaSR / NovaSR 模型并关闭高频补全，之后再打开需要重新下载。确定删除？"), fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(tr("取消"), onClick = { del = false }, modifier = Modifier.weight(1f))
+                TextButton(tr("删除"), onClick = { del = false; vm.bweDelete() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
+    }
+    ask?.let { a ->
+        WindowDialog(show = true, title = tr("高频补全"), onDismissRequest = { vm.bweAskDismiss() }) {
+            val sizeText = when {
+                a.sets.isEmpty() -> tr("所需模型已下载，不用再下载。")
+                a.bytes == null -> tr("正在从模型仓库读取下载大小…")
+                a.estimated -> tr("需要从模型仓库下载约 {0}（暂时读不到仓库清单，按估计值）。", com.taocrypt.micmask.SizeFmt.of(a.bytes ?: 0L))
+                else -> tr("需要从模型仓库下载 {0}。", com.taocrypt.micmask.SizeFmt.of(a.bytes ?: 0L))
+            }
+            Text(sizeText, fontSize = 14.sp)
+            if (a.sets.isNotEmpty()) Text(tr("包含：{0}", a.sets.joinToString("、") { s -> when (s) {
+                com.taocrypt.micmask.BweSr.SET_FP16 -> tr("LavaSR fp16（整段处理）"); com.taocrypt.micmask.BweSr.SET_INT8 -> tr("LavaSR int8（实时）"); else -> "NovaSR" } }),
+                fontSize = 14.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+            Text(tr("模型署名与许可：LavaSR 和 NovaSR 均由 Yatharth Sharma 开发，以 Apache License 2.0 发布；MicMask 使用的是转换为 ONNX 的版本（含 fp16 / int8 派生版本）。详见「关于 MicMask」里的第三方声明。"),
+                fontSize = 14.sp, color = Summary, modifier = Modifier.padding(top = 8.dp))
+            Text(tr("实时变声开着高频补全时，延迟多约 {0} ms，耗电和发热也会增加。", com.taocrypt.micmask.BweSr.RT_DELAY_MS), fontSize = 14.sp, color = Summary, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(tr("取消"), onClick = { vm.bweAskDismiss() }, modifier = Modifier.weight(1f))
+                TextButton(if (a.sets.isEmpty()) tr("打开") else tr("下载"), onClick = { vm.bweAskConfirm() }, enabled = a.sets.isEmpty() || a.bytes != null,
+                    modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
     }
 }

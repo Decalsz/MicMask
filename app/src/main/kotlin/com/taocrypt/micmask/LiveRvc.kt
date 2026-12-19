@@ -750,6 +750,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
     // ---------------------------------------------------------------- MeanVC2（feat/meanvc2 P1）
     /** 声纹音色（shell 收到 mv2_voice.emb）时由 [MeanVc2Live] 代管推理；RVC 音色时为 null */
     private var mv2: MeanVc2Live? = null
+    /** 录播转换（App 进程）用的高频补全文件；null = 关。由调用方（MainViewModel）按设置填 */
+    @Volatile var bweOffline: BweSr.OfflineFiles? = null
     /** 当前送来的是声纹音色 */
     val mv2Voice: Boolean get() = open0(MeanVc2Stream.SHELL_EMB) is File
     val mv2Active: Boolean get() = mv2?.loaded == true
@@ -763,6 +765,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
             L.i("live 切到 MeanVC2 声纹音色：关闭 RVC 合成器")
         }
         val m = mv2 ?: MeanVc2Live(2).also { mv2 = it }
+        // 高频补全（默认关）：App 只在开关开时送 mv2_sr_*，收到哪个就用哪个
+        m.bweFiles = (open0(BweSr.SHELL_LAVA) as? File) to (open0(BweSr.SHELL_NOVA) as? File)
         m.load({ g -> MeanVc2Stream.SHELL[g]?.let { open0(it) as? File } }, open0(MeanVc2Stream.SHELL_EMB) as File, onLog)
         // 注入服务的预缓冲 = 回调值 + 80 ms → 开播量 MeanVc2Live.PRIME_MS（P1 断流修复：200 → 300 ms）
         onConfig?.invoke(MeanVc2Live.PRIME_MS - 80)
@@ -1524,7 +1528,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
      */
     fun offline(pcm48: ShortArray, progress: (Float) -> Unit): ShortArray {
         // 声纹音色（MeanVC2）：引擎不同，走 MeanVc2Live 的离线路径（以前直接落到 RVC 分支，报「缺流式合成器模型」）
-        mv2?.takeIf { it.loaded && mv2Voice }?.let { m -> check(!running) { "推理运行中不能录播转换" }; return m.offline(pcm48, semis, progress) }
+        mv2?.takeIf { it.loaded && mv2Voice }?.let { m -> check(!running) { "推理运行中不能录播转换" }; return m.offline(pcm48, semis, progress, bweOffline) }
         val tail = SR                                     // 末尾补 1 s 静音，把流水线里的块冲出来
         val total = pcm48.size + tail
         val out = java.io.ByteArrayOutputStream(total * 2)

@@ -494,6 +494,8 @@ class InjectorService : Binder {
                     models.keys.filter { it.contains("_stream") }.forEach { models.remove(it) }
                     // MeanVC2 声纹音色（feat/meanvc2）：声纹文件只在这次送来时有效，换回 RVC 音色就不在了 → 引擎走 RVC
                     val hadMv2 = models.remove(com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB) != null
+                    // 高频补全模型（mv2_sr_*）同样只在这次送来时有效：App 里关了开关就不再送，shell 侧随之关闭
+                    models.keys.filter { it.startsWith(com.taocrypt.micmask.BweSr.SHELL_PREFIX) }.forEach { models.remove(it) }
                     repeat(n) {
                         val name = data.readString() ?: ""
                         val pfd = data.readFileDescriptor()

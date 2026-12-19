@@ -61,6 +61,24 @@ class MeanVc2Live(private val threads: Int) {
 
     val loaded get() = stream != null
 
+    // ---------------------------------------------------------------- 高频补全（BweSr，默认关）
+    /** 实时用的高频补全模型文件（LiveRvc.mv2Load 按 shell 收到的 mv2_sr_* 设置；都为 null = 关） */
+    @Volatile var bweFiles: Pair<File?, File?> = null to null
+    private var bwe: BweSr.Models? = null
+    /** 本次会话高频补全的额外延迟（ms，关时 0），计入 perf 的 lag */
+    @Volatile private var bweDelayMs = 0L
+    private var bweKey: String? = null
+    private fun fileKey(f: File?) = f?.let { it.absolutePath + ":" + it.length() + ":" + it.lastModified() } ?: "-"
+    /** 按 [bweFiles] 打开 / 关闭高频补全模型（不在推理中调用） */
+    private fun syncBwe() {
+        val (lava, nova) = bweFiles
+        val key = fileKey(lava) + "|" + fileKey(nova)
+        if (key == bweKey) return
+        runCatching { bwe?.close() }; bwe = null; bweKey = key
+        if (lava == null && nova == null) return
+        bwe = runCatching { BweSr.open(lava, nova) }.onFailure { L.e("MeanVC2 实时：高频补全模型加载失败，按普通重采样", it) }.getOrNull()?.takeIf { it.any }
+    }
+
     /** 等推理线程换上的新声纹（热切换） */
     private class Swap(val emb: FloatArray, val key: String, val name: String) { val done = java.util.concurrent.CountDownLatch(1); @Volatile var err: Throwable? = null }
     @Volatile private var pendingSwap: Swap? = null
@@ -97,6 +115,7 @@ class MeanVc2Live(private val threads: Int) {
             s.setTarget(readEmb(emb)); embKey = key
             L.i("MeanVC2 实时：目标声纹已设置（${emb.name}）")
         }
+        syncBwe()
         if (fresh) {
             // 预热：ORT 第一次跑各图会分配内存、选内核（真机会话开头见过单步 884 ms），放到加载阶段做掉
             val t0 = System.nanoTime()
@@ -122,6 +141,14 @@ class MeanVc2Live(private val threads: Int) {
 
     private fun loop(s: MeanVc2Stream, io: LiveRvc.Io, gateDb: () -> Float, semis: () -> Float) {
         val down = Resample3.Down(); val up = Resample3.Up()
+        // 高频补全：开着时用 BweStream 代替 up.process（固定额外延迟 BweSr.RT_DELAY_MS，后台线程跑模型，超时依次降级）
+        val sr = bwe?.let { m -> BweSr.stream(m) { msg -> L.w("MeanVC2 实时：$msg") } }
+        bweDelayMs = sr?.let { it.delay * 1000L / SR48 } ?: 0L
+        if (sr != null) L.i("MeanVC2 实时：高频补全开（${bwe?.desc}），级别 ${sr.level.name}，块 ${BweSr.RT_BLOCK * 1000 / SR48}ms，上下文各 ${BweSr.RT_CTX * 1000 / SR48}ms，淡化 ${BweSr.XFADE * 1000 / SR48}ms，额外延迟 ${sr.delay * 1000 / SR48}ms")
+        try { loopBody(s, io, gateDb, semis, down, up, sr) } finally { bweDelayMs = 0; sr?.let { L.i("MeanVC2 实时：${it.stats()}（结束）"); it.close() } }
+    }
+
+    private fun loopBody(s: MeanVc2Stream, io: LiveRvc.Io, gateDb: () -> Float, semis: () -> Float, down: Resample3.Down, up: Resample3.Up, sr: BweStream?) {
         // 音高偏移：48 kHz 输出整体移调（0 半音旁路）
         val ps = SolaPitchShifter(SR48)
         var lastSemis = Float.NaN
@@ -176,7 +203,7 @@ class MeanVc2Live(private val threads: Int) {
             if (quiet) gatedMs += ms
             var feed = x
             if (idle && !quiet) {
-                idle = false; s.reset(); down.reset(); up.reset(); ps.reset()
+                idle = false; s.reset(); down.reset(); up.reset(); ps.reset(); sr?.reset()
                 fed16 = 0; out16 = 0; hFill = 0; dropLeft = 0; fadeLeft = 0
                 // 开口瞬间输出缓冲（暂停期间一直按输入长度推静音，静音段收回后约 150 ms）不足开播量 → 先补静音到开播量，
                 // 盖住下面补喂这一次的计算（约 3–4 步），不让 resume 时缓冲见底
@@ -210,11 +237,23 @@ class MeanVc2Live(private val threads: Int) {
             steps += n; nCalls++; if (dt > maxMs) maxMs = dt
             if (dt > BLOCK_MS * n) over++
             synchronized(wStep) { wStep.addLast(dt); while (wStep.size > 30) wStep.removeFirst() }
-            var y = up.process(y16)
-            if (dropLeft > 0) { val d = minOf(dropLeft, y.size); dropLeft -= d; y = y.copyOfRange(d, y.size) }
-            if (dropLeft == 0 && fadeLeft > 0) {
-                var k = 0
-                while (k < y.size && fadeLeft > 0) { y[k] *= (fadeN - fadeLeft + 0.5f) / fadeN; fadeLeft--; k++ }
+            var y: FloatArray
+            if (sr == null) {
+                y = up.process(y16)
+                if (dropLeft > 0) { val d = minOf(dropLeft, y.size); dropLeft -= d; y = y.copyOfRange(d, y.size) }
+                if (dropLeft == 0 && fadeLeft > 0) {
+                    var k = 0
+                    while (k < y.size && fadeLeft > 0) { y[k] *= (fadeN - fadeLeft + 0.5f) / fadeN; fadeLeft--; k++ }
+                }
+            } else {
+                // 高频补全：热切换的丢弃 / 淡入在 16 kHz 侧做（dropLeft、fadeN 都是 3 的倍数），再交给 BweStream
+                var z = y16
+                if (dropLeft > 0) { val d = minOf(dropLeft / 3, z.size); dropLeft -= d * 3; z = z.copyOfRange(d, z.size) }
+                if (dropLeft == 0 && fadeLeft > 0) {
+                    val fn = maxOf(1, fadeN / 3); var k = 0
+                    while (k < z.size && fadeLeft > 0) { val left = (fadeLeft + 2) / 3; z[k] *= (fn - left + 0.5f) / fn; fadeLeft = maxOf(0, fadeLeft - 3); k++ }
+                }
+                y = if (z.isEmpty()) z else sr.process(z)
             }
             y = ps.process(y)
             if (y.isEmpty()) continue
@@ -224,7 +263,8 @@ class MeanVc2Live(private val threads: Int) {
             val now = System.nanoTime()
             if (now - statT > 5_000_000_000L) {
                 L.m("MeanVC2 实时/5s 步数=$steps 调用=$nCalls 最长=${maxMs}ms 超预算累计=$over 门限静音累计=${gatedMs}ms 输入=${"%.0f".format(db)}dB" +
-                    (if (kotlin.math.abs(lastSemis) >= SolaPitchShifter.EPS) " 移调${"%.1f".format(lastSemis)}半音 平均附加延迟${"%.1f".format(ps.takeMeanDelayMs())}ms" else ""))
+                    (if (kotlin.math.abs(lastSemis) >= SolaPitchShifter.EPS) " 移调${"%.1f".format(lastSemis)}半音 平均附加延迟${"%.1f".format(ps.takeMeanDelayMs())}ms" else "") +
+                    (sr?.let { " | " + it.stats() } ?: ""))
                 statT = now; nCalls = 0; maxMs = 0
             }
         }
@@ -233,10 +273,12 @@ class MeanVc2Live(private val threads: Int) {
     /**
      * 录播转换（离线）：整段 48 kHz 一次喂完，不走门限 / 静音暂停 / 开播预缓冲，末尾补 1 s 静音把在途块冲出来。
      * 流式输出与输入按样本对齐（热切换的丢弃逻辑同样以此为前提），所以直接截到输入长度。
+     * [bwe] 非 null（高频补全开）：MeanVC2 的 16 kHz 输出先攒齐，整段交给 [BweSr.process]（LavaSR，出错退 NovaSR / 普通重采样）出 48 kHz，再移调。
      */
-    fun offline(pcm48: ShortArray, semis: Float, progress: (Float) -> Unit): ShortArray {
+    fun offline(pcm48: ShortArray, semis: Float, progress: (Float) -> Unit, bwe: BweSr.OfflineFiles? = null): ShortArray {
         val s = checkNotNull(stream) { "MeanVC2 未加载" }
         check(!running) { "推理运行中不能录播转换" }
+        if (bwe != null) return offlineBwe(s, pcm48, semis, progress, bwe)
         s.reset()
         val down = Resample3.Down(); val up = Resample3.Up()
         val ps = SolaPitchShifter(SR48).also { it.setSemis(semis) }
@@ -262,6 +304,39 @@ class MeanVc2Live(private val threads: Int) {
         return ShortArray(pcm48.size) { i -> if (i < w) (out[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort() else 0 }
     }
 
+    private fun offlineBwe(s: MeanVc2Stream, pcm48: ShortArray, semis: Float, progress: (Float) -> Unit, files: BweSr.OfflineFiles): ShortArray {
+        s.reset()
+        val down = Resample3.Down()
+        val total = pcm48.size + SR48
+        val y16 = FloatArray(total / 3 + MeanVc2Stream.SR)
+        var w = 0; var pos = 0
+        val t0 = System.nanoTime()
+        while (pos < total) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            val n = minOf(SR48 / 10, total - pos)
+            val x = FloatArray(n) { i -> val j = pos + i; if (j < pcm48.size) pcm48[j] / 32768f else 0f }
+            pos += n
+            val y = s.process(down.process(x))
+            val k = minOf(y.size, y16.size - w); System.arraycopy(y, 0, y16, w, k); w += k
+            progress(0.7f * pos / total)
+        }
+        s.reset()
+        val t1 = System.nanoTime()
+        val y48 = BweSr.open(files.lava, files.nova).use { m ->
+            L.i("MeanVC2 录播转换：高频补全 ${m.desc}")
+            BweSr.process(y16.copyOf(w), m) { p -> progress(0.7f + 0.3f * p) }
+        }
+        val t2 = System.nanoTime()
+        val ps = SolaPitchShifter(SR48).also { it.setSemis(semis) }
+        val out = FloatArray(y48.size + SR48); var ow = 0; var i = 0
+        while (i < y48.size) {
+            val c = ps.process(y48.copyOfRange(i, minOf(i + SR48 / 10, y48.size)))
+            val k = minOf(c.size, out.size - ow); System.arraycopy(c, 0, out, ow, k); ow += k; i += SR48 / 10
+        }
+        L.i("MeanVC2 录播转换（高频补全）：输入 ${pcm48.size * 1000L / SR48}ms，MeanVC2 ${(t1 - t0) / 1_000_000}ms，高频补全 ${(t2 - t1) / 1_000_000}ms（48 kHz 输出 ${y48.size * 1000L / SR48}ms），音高偏移 $semis 半音")
+        return ShortArray(pcm48.size) { j -> if (j < ow) (out[j].coerceIn(-1f, 1f) * 32767f).toInt().toShort() else 0 }
+    }
+
     fun stop() {
         if (!running) return
         running = false
@@ -271,12 +346,12 @@ class MeanVc2Live(private val threads: Int) {
         L.i("MeanVC2 实时：停止，共 $steps 步，超预算 $over，门限静音 ${gatedMs}ms")
     }
 
-    fun release() { stop(); runCatching { stream?.close() }; stream = null; embKey = null }
+    fun release() { stop(); runCatching { stream?.close() }; stream = null; embKey = null; runCatching { bwe?.close() }; bwe = null; bweKey = null }
 
     fun perf(): String {
         val l = synchronized(wStep) { wStep.toList().sorted() }
         if (l.isEmpty()) return "blk:$BLOCK_MS;n:0;gated:0;drop:0"
         val p50 = l[(l.size - 1) / 2]; val p95 = l[((l.size - 1) * 0.95).toInt()]
-        return "blk:$BLOCK_MS;feat:0;syn:$p50;lag:$p50;fp95:0;sp95:$p95;lp95:$p95;work:$p50;over:$over;n:$steps;drop:0;gated:0"
+        return "blk:$BLOCK_MS;feat:0;syn:$p50;lag:${p50 + bweDelayMs};fp95:0;sp95:$p95;lp95:${p95 + bweDelayMs};work:$p50;over:$over;n:$steps;drop:0;gated:0"
     }
 }

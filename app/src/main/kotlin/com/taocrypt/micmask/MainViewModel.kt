@@ -1159,6 +1159,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         e.rmsFollow = aiRms(); e.formant = aiFormant(); e.formantAlgo = aiFormantAlgo()
                         if (e.phaseLock != aiPhaseLock()) { e.phaseLock = aiPhaseLock(); e.release() }
                         e.semis = prefs.getFloat("ai_semis", 0f)
+                        // 高频补全（默认关）：声纹音色录播转换时整段补到 48 kHz 全频带
+                        e.bweOffline = if (ModelStore.isMv2(ctx, voice)) BweSr.offlineFiles(ctx) else null
                         _state.value = _state.value.copy(clipStage = tr("加载模型"))
                         e.load({ m -> _state.value = _state.value.copy(clipStage = m) })
                         _state.value = _state.value.copy(clipStage = tr("AI 变声"))
@@ -1963,6 +1965,77 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * MeanVC2 文件，先弹「没有启用官方模型仓库」提示；用户点「仍然下载」后本进程不再拦，并重新执行 [retry]。
      * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里资源下载页的锚点，见 ResourcePage.anchors；kind 非 0 时为 meanvc2-base）。返回 true = 已拦下
      */
+    // ---------------------------------------------------------------- 高频补全（设置 → 高级，默认关）
+    fun bweOn() = BweSr.on(ctx)
+    fun bweEngine() = BweSr.engine(ctx).ordinal
+    fun bwePrec() = BweSr.prec(ctx).ordinal
+    /** 开关弹窗：[sets] 要下载的集合（空 = 模型已齐），[bytes] 实际大小（仓库清单）或估计值（[estimated]），[err] 取不到时的原因 */
+    class BweAsk(val sets: List<String>, val bytes: Long?, val estimated: Boolean, val err: String?, val turnOn: Boolean)
+    val bweAsk = MutableStateFlow<BweAsk?>(null)
+    /** 下载进度说明（null = 没在下） */
+    val bweStage = MutableStateFlow<String?>(null)
+    val bweGen = androidx.compose.runtime.mutableIntStateOf(0)
+    @Volatile private var bweCancel = false
+
+    /** 准备弹窗：取仓库里这几个集合的实际大小，取不到用估计值 */
+    private fun bwePrepareAsk(turnOn: Boolean) {
+        val sets = BweSr.missingSets(ctx)
+        if (sets.isEmpty()) { bweAsk.value = BweAsk(sets, 0L, false, null, turnOn); return }
+        bweAsk.value = BweAsk(sets, null, false, null, turnOn)
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = runCatching { MeanVc2Store.setsBytes(mvxRepos(), sets) }
+            r.exceptionOrNull()?.let { L.w("高频补全：取模型大小失败（${it.message}），弹窗写估计值") }
+            val ask = r.getOrNull()?.let { BweAsk(sets, it, false, null, turnOn) }
+                ?: BweAsk(sets, sets.sumOf { BweSr.EST_BYTES[it] ?: 0L }, true, r.exceptionOrNull()?.message, turnOn)
+            if (bweAsk.value?.sets == sets) bweAsk.value = ask
+        }
+    }
+
+    fun setBweOn(v: Boolean) {
+        if (!v) { BweSr.setOn(ctx, false); bweGen.intValue++; return }
+        bwePrepareAsk(true)
+    }
+    fun setBweEngine(i: Int) {
+        BweSr.setEngine(ctx, BweSr.Engine.entries[i.coerceIn(0, 2)]); bweGen.intValue++
+        if (BweSr.on(ctx) && BweSr.missingSets(ctx).isNotEmpty()) bwePrepareAsk(false)
+    }
+    fun setBwePrec(i: Int) {
+        BweSr.setPrec(ctx, BweSr.Prec.entries[i.coerceIn(0, 2)]); bweGen.intValue++
+        if (BweSr.on(ctx) && BweSr.missingSets(ctx).isNotEmpty()) bwePrepareAsk(false)
+    }
+    fun bweAskDismiss() { bweAsk.value = null }
+    /** 弹窗确认：模型已齐直接打开；否则下载（成功后打开） */
+    fun bweAskConfirm() {
+        val ask = bweAsk.value ?: return
+        bweAsk.value = null
+        if (ask.sets.isEmpty()) { BweSr.setOn(ctx, true); bweGen.intValue++; return }
+        if (bweStage.value != null) return
+        if (noRepoBlock("高频补全模型", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2) { bwePrepareAsk(ask.turnOn) }) return
+        bweCancel = false
+        viewModelScope.launch(Dispatchers.IO) {
+            com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("高频补全模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_MV2)
+            try {
+                bweStage.value = tr("准备下载…")
+                MeanVc2Store.downloadSr(ctx, mvxRepos(), ask.sets) { p, f ->
+                    if (bweCancel) throw java.util.concurrent.CancellationException(tr("已取消"))
+                    bweStage.value = tr("下载高频补全模型 {0}%", (p * 100).toInt()); com.taocrypt.micmask.repo.DownloadService.progress(ctx, p, f)
+                }
+                L.i("高频补全：模型下载完成（${ask.sets.joinToString()}）")
+                if (ask.turnOn) BweSr.setOn(ctx, true)
+                toast(tr("高频补全模型已下载"))
+            } catch (t: Throwable) {
+                L.e("高频补全：模型下载失败", t)
+                toast(tr("高频补全模型下载失败：{0}", t.message ?: t.javaClass.simpleName) + dlNetNote(t))
+            } finally {
+                com.taocrypt.micmask.repo.DownloadService.stop(ctx); bweStage.value = null
+                withContext(Dispatchers.Main) { bweGen.intValue++ }
+            }
+        }
+    }
+    fun bweCancelDownload() { bweCancel = true }
+    fun bweModelBytes() = MeanVc2Store.srBytes(ctx)
+    fun bweDelete() { if (bweStage.value != null) return; MeanVc2Store.deleteSr(ctx); BweSr.setOn(ctx, false); bweGen.intValue++ }
+
     private fun noRepoBlock(what: String, kind: Int = 0, topic: Int = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_GENERIC, retry: () -> Unit = {}): Boolean {
         val st = com.taocrypt.micmask.repo.RepoGate.check(mvxRepos())
         if (!com.taocrypt.micmask.repo.RepoGate.blocks(st, noOfficialAck)) return false
@@ -2139,12 +2212,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             else -> L.w("快捷录音：未知调用方 ${r.target}")
         }
     }
-    fun mvxDiscard() { mvxPreviewStop(); mvxResult.value = null; mvxMsg.value = null }
+    fun mvxDiscard() { mvxPreviewStop(); mvxResult.value = null; mvxMsg.value = null; mvxPrevHasBwe.value = false }
     // ---- P3 试听：内置男声前约 6 s + 0.5 s 静音，用刚提取的声纹在 App 进程非实时转换一遍再播放
     /** 试听状态：0 空闲，1 生成中（含下载 MeanVC2 模型），2 播放中 */
     val mvxPreview = kotlinx.coroutines.flow.MutableStateFlow(0)
     @Volatile private var mvxPrevFor: Mv2Extracted? = null
     private fun mvxPrevFile() = File(ctx.cacheDir, "meanvc2-preview.wav")
+    /** 高频补全版试听（48 kHz）；高频补全关或没模型时不生成 */
+    private fun mvxPrevBweFile() = File(ctx.cacheDir, "meanvc2-preview-bwe48.wav")
+    /** 试听对听：true = 播高频补全版，false = 播原版（16 kHz）；只在高频补全版存在时有意义 */
+    val mvxPrevBwe = kotlinx.coroutines.flow.MutableStateFlow(true)
+    /** 当前试听有高频补全版（可对听） */
+    val mvxPrevHasBwe = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** 对听开关：播放中切换就从头播另一版 */
+    fun mvxPreviewAb(bweOn: Boolean) {
+        if (mvxPrevBwe.value == bweOn) return
+        mvxPrevBwe.value = bweOn
+        L.i("提取声纹：试听对听 → ${if (bweOn) "高频补全版" else "原版"}")
+        if (mvxPreview.value == 2) { VoicePreviewPlayer.stop(); mvxPreview.value = 0; mvxPreviewToggle() }
+    }
     fun mvxPreviewStop() {
         VoicePreviewPlayer.stop()
         if (mvxPreview.value == 2) mvxPreview.value = 0
@@ -2162,7 +2248,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val f = mvxPrevFile()
-                if (mvxPrevFor !== r || !f.isFile) {
+                val fb = mvxPrevBweFile()
+                val bweFiles = BweSr.offlineFiles(ctx)
+                if (mvxPrevFor !== r || !f.isFile || (bweFiles != null) != fb.isFile) {
                     if (!MeanVc2Store.ready(ctx)) {
                         com.taocrypt.micmask.repo.DownloadService.start(ctx, tr("MeanVC2 模型"), com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_MV2)
                         try {
@@ -2179,23 +2267,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
                     val t0 = System.nanoTime()
                     val out = java.io.ByteArrayOutputStream(src.size * 2)
+                    val y16 = ArrayList<FloatArray>()
                     MeanVc2Stream.load(MeanVc2Store.dir(ctx), threads).use { s ->
                         s.setTarget(r.emb)
                         var i = 0
                         while (i < src.size) {
                             if (mvxLive()) throw IllegalStateException(tr("正在实时变声，试听会抢 CPU，请先停止变声"))
                             val n = minOf(MeanVc2Stream.CHUNK, src.size - i)
-                            for (v in s.process(src.copyOfRange(i, i + n))) { val x = (v.coerceIn(-1f, 1f) * 32767).toInt(); out.write(x and 0xff); out.write((x shr 8) and 0xff) }
+                            val y = s.process(src.copyOfRange(i, i + n)); y16 += y
+                            for (v in y) { val x = (v.coerceIn(-1f, 1f) * 32767).toInt(); out.write(x and 0xff); out.write((x shr 8) and 0xff) }
                             i += n
                         }
                     }
                     MeanVc2Clip.writeWav(f, out.toByteArray())
-                    mvxPrevFor = r
                     L.i("提取声纹：试听已生成 ${out.size() / 2 * 1000L / sr}ms，用时 ${(System.nanoTime() - t0) / 1_000_000}ms（$threads 线程）")
+                    // 高频补全开：同一段再整段补到 48 kHz，另存一份供对听
+                    fb.delete()
+                    if (bweFiles != null) {
+                        mvxStage.value = tr("正在生成高频补全版…")
+                        val t1 = System.nanoTime()
+                        val all = FloatArray(y16.sumOf { it.size }).also { a -> var w = 0; for (c in y16) { System.arraycopy(c, 0, a, w, c.size); w += c.size } }
+                        val y48 = BweSr.open(bweFiles.lava, bweFiles.nova).use { m -> BweSr.process(all, m) }
+                        val b = java.io.ByteArrayOutputStream(y48.size * 2)
+                        for (v in y48) { val x = (v.coerceIn(-1f, 1f) * 32767).toInt(); b.write(x and 0xff); b.write((x shr 8) and 0xff) }
+                        MeanVc2Clip.writeWav(fb, b.toByteArray(), 48000)
+                        L.i("提取声纹：高频补全版试听已生成（$bweFiles）48 kHz ${y48.size * 1000L / 48000}ms，用时 ${(System.nanoTime() - t1) / 1_000_000}ms")
+                    }
+                    mvxPrevFor = r
                 }
+                mvxPrevHasBwe.value = fb.isFile
+                val play = if (fb.isFile && mvxPrevBwe.value) fb else f
                 kotlinx.coroutines.withContext(Dispatchers.Main) {
                     if (mvxResult.value !== r) { mvxPreview.value = 0; return@withContext }
-                    VoicePreviewPlayer.play(f, onEnd = { mvxPreview.value = 0 }, onError = { e -> mvxPreview.value = 0; mvxMsg.value = tr("试听播放失败：{0}", e) })
+                    VoicePreviewPlayer.play(play, onEnd = { mvxPreview.value = 0 }, onError = { e -> mvxPreview.value = 0; mvxMsg.value = tr("试听播放失败：{0}", e) })
                     mvxPreview.value = 2
                 }
             } catch (t: Throwable) {
