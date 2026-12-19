@@ -155,6 +155,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
         const val FORMANT_PSOLA = 0
         const val FORMANT_ENV = 1
         fun formantAlgoLabel(a: Int) = if (a == FORMANT_ENV) "包络（实验）" else "PSOLA"
+        /** MeanVC2 高频补全下发值（TX_LIVE_TUNE）的日志名 */
+        fun bweModeLabel(m: Int) = when (m) { 0 -> "关"; 1 -> "自动"; 2 -> "LavaSR"; 3 -> "NovaSR"; else -> "未下发（旧版 App）" }
         const val FUSED_NEON_FLAG = 16
         val NETG_FILES = ModelStore.LIVE_NETG_ALL
         const val SR = 48000
@@ -756,6 +758,13 @@ class LiveRvc(private val open0: (String) -> Any?) {
     val mv2Voice: Boolean get() = open0(MeanVc2Stream.SHELL_EMB) is File
     val mv2Active: Boolean get() = mv2?.loaded == true
 
+    /**
+     * MeanVC2 高频补全开关 / 引擎（InjectorService 从 TX_LIVE_TUNE 读到后设置）：0 关 1 自动 2 LavaSR 3 NovaSR，-1 = 旧版 App 没传。
+     * 变声中设置即转给 [MeanVc2Live.bweMode]，推理线程下一块切换。
+     */
+    @Volatile var bweMode: Int = -1
+        set(v) { field = v; mv2?.bweMode = v }
+
     private fun mv2Load(onLog: (String) -> Unit) {
         // RVC 合成器先关掉省内存（HuBERT / 音高留着，切回 RVC 音色时只重载合成器）
         if (netG != null || voc != null || parkedVoc != null) {
@@ -765,8 +774,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
             L.i("live 切到 MeanVC2 声纹音色：关闭 RVC 合成器")
         }
         val m = mv2 ?: MeanVc2Live(2).also { mv2 = it }
-        // 高频补全（默认关）：App 只在开关开时送 mv2_sr_*，收到哪个就用哪个
+        // 高频补全（默认关）：App 下载过就送 mv2_sr_*（收到哪个就能用哪个），开关 / 引擎看 bweMode
         m.bweFiles = (open0(BweSr.SHELL_LAVA) as? File) to (open0(BweSr.SHELL_NOVA) as? File)
+        m.bweMode = bweMode
         m.load({ g -> MeanVc2Stream.SHELL[g]?.let { open0(it) as? File } }, open0(MeanVc2Stream.SHELL_EMB) as File, onLog)
         // 注入服务的预缓冲 = 回调值 + 80 ms → 开播量 MeanVc2Live.PRIME_MS（P1 断流修复：200 → 300 ms）
         onConfig?.invoke(MeanVc2Live.PRIME_MS - 80)

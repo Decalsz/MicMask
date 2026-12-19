@@ -10,6 +10,12 @@ import java.util.concurrent.atomic.AtomicInteger
 enum class BweLevel { LAVASR, NOVASR, PLAIN }
 
 /**
+ * 用户在界面上的选择（变声中经 TX_LIVE_TUNE 实时下发，见 [BweStream.select]）：
+ * 关 = 只走普通重采样；自动 = LavaSR → NovaSR → 普通重采样按 [BweGuard] 降级；LavaSR / NovaSR = 手选，只在该引擎与普通重采样之间降级。
+ */
+enum class BweChoice { OFF, AUTO, LAVASR, NOVASR }
+
+/**
  * 一个高频补全模型：输入块窗口（48 kHz 波形 [win48]、对应的 16 kHz 波形 [win16]，二者覆盖同一段时间；
  * 几何不是 3 对齐时 [win16] 为空，只给不需要它的 LavaSR），返回与 [win48] 等长、对齐的 48 kHz 波形（只取其 8 kHz 以上）。
  */
@@ -28,6 +34,10 @@ fun interface BweModel { fun run(win48: FloatArray, win16: FloatArray): FloatArr
  *  - 降级：后台线程按 [BweGuard] 判断，连续 [degradeN] 块耗时超过 [waitMax]（或出错）降一级 LavaSR → NovaSR → 普通重采样。
  *    降级时先把高频在 10 ms 内淡出，再把输出时间轴往前跳到新级别的延迟（丢掉多出来的缓冲，跳点 10 ms 交叉淡化），
  *    所以降到 NovaSR / 普通重采样后延迟跟着降下来。
+ *  - 手动切换（[select]，变声中改开关 / 引擎）：在下一次 [process] 开头生效。手选覆盖自动：按所选重建降级梯子（[BweGuard] 从梯子顶端重新开始，
+ *    之前的自动降级作废）；选「自动」时恢复按状态机走。延迟变小的切换（开 → 关、LavaSR → NovaSR）立即走上面的降级路径；
+ *    延迟变大的切换（关 → 开、NovaSR → LavaSR）要把输出时间轴往后挪，挪的那段会重放，所以等调用方说「这批输出反正压静音」
+ *    （[process] 的 realignOk，MeanVC2Live 传门限静音 > 300 ms）再挪，最多等 [realignMaxMs]，到时没等到就直接挪（同样 10 ms 交叉淡化）。
  * [async]=false 时模型在 [process] 里同步跑（单测用）。
  */
 class BweStream(
@@ -42,11 +52,27 @@ class BweStream(
     val waitMax: Double = 50.0,
     /** 开流预热用的典型块长（48 kHz 样本，MeanVC2 一批 120 ms） */
     warmBlock: Int = 5760,
+    /** 开流时的选择（之后用 [select] 改） */
+    choice: BweChoice = BweChoice.AUTO,
+    /** 延迟变大的切换最多等多久的静音（ms） */
+    private val realignMaxMs: Int = 3000,
     private val log: (String) -> Unit = {},
 ) : AutoCloseable {
     private val models = models.filter { it.key != BweLevel.PLAIN && geos.containsKey(it.key) }
-    private val guard = BweGuard(BweLevel.entries.filter { it == BweLevel.PLAIN || it in this.models }, degradeN)
+    /** 当前生效的选择（[select] 在下一次 [process] 开头落地） */
+    @Volatile var choice: BweChoice = choice; private set
+    private val req = java.util.concurrent.atomic.AtomicReference<BweChoice?>(null)
+    /** [guard] 的读写都在这把锁里（后台线程报耗时、输出线程换梯子） */
+    private val lock = Any()
+    private var guard = BweGuard(ladder(choice), degradeN)
+    /** 梯子换一次加 1：换之前提交的块报上来的耗时不再算进新梯子 */
+    private val guardGen = AtomicInteger(0)
     @Volatile var level: BweLevel = guard.level; private set
+    /** 想去的级别（手动选择或自动降级给出）；与 [level] 不同时在块边界切过去 */
+    @Volatile private var want: BweLevel = level
+    @Volatile private var wantSrc = "用户"
+    /** 当前 PLAIN 是不是因为用户关了（日志写「关」） */
+    private var offNow = choice == BweChoice.OFF
     private var geo: BweGeo? = geos[level]?.takeIf { level != BweLevel.PLAIN }
     /** 额外延迟（48 kHz 样本，样本域；墙钟等待另计，见 [stats]） */
     @Volatile var delay: Int = geo?.lag ?: 0; private set
@@ -74,10 +100,15 @@ class BweStream(
     private val gen = AtomicInteger(0)
     private val exec = if (async) Executors.newSingleThreadExecutor { r -> Thread(r, "bwe-sr").apply { isDaemon = true; priority = Thread.NORM_PRIORITY } } else null
 
-    // 降级跳转
-    @Volatile private var pending: BweLevel? = null
+    // 切换跳转（只在输出线程读写）
+    private var pending: BweLevel? = null
+    private var pendSrc = "自动"
     private var jumpLeft = 0
     private var jumpDelta = 0L
+    /** 延迟变大的切换已经等了多少个 48 kHz 样本的静音 */
+    private var realignWaited = 0L
+    /** 输入历史至少多留这么多（以后切到延迟更大的级别时，要从更早的位置重新对齐、取模型窗口） */
+    private val keepExtra: Long = geos.values.maxOfOrNull { it.lag + it.ctxL + it.grid }?.toLong() ?: 0L
 
     // 统计（给日志）
     @Volatile var blocks = 0L; private set
@@ -103,18 +134,72 @@ class BweStream(
         }
     }
 
-    /** 输入 16 kHz（MeanVC2 输出），返回 3 × 输入个 48 kHz 样本 */
-    fun process(y16: FloatArray): FloatArray {
+    /** 降级梯子：手选只在该引擎与普通重采样之间降；没加载的引擎不在梯子里 */
+    private fun ladder(c: BweChoice): List<BweLevel> = when (c) {
+        BweChoice.OFF -> emptyList()
+        BweChoice.AUTO -> listOf(BweLevel.LAVASR, BweLevel.NOVASR)
+        BweChoice.LAVASR -> listOf(BweLevel.LAVASR)
+        BweChoice.NOVASR -> listOf(BweLevel.NOVASR)
+    }.filter { it in models } + BweLevel.PLAIN
+
+    /** 某级别的样本域延迟 */
+    private fun lagOf(l: BweLevel) = geos[l]?.takeIf { l != BweLevel.PLAIN && l in models }?.lag ?: 0
+    private fun label(l: BweLevel, off: Boolean) = if (l == BweLevel.PLAIN && off) "关" else l.name
+
+    /**
+     * 用户改了开关 / 引擎（任意线程，非阻塞）：下一次 [process] 开头生效。
+     * 手选覆盖自动降级（梯子按所选重建）；选 [BweChoice.AUTO] 恢复按状态机走。和当前一样则不动。
+     */
+    fun select(c: BweChoice) { req.set(c) }
+
+    private fun applyChoice(c: BweChoice) {
+        if (c == choice) return
+        val old = choice
+        val missing = when (c) { BweChoice.LAVASR -> BweLevel.LAVASR !in models; BweChoice.NOVASR -> BweLevel.NOVASR !in models; else -> false }
+        synchronized(lock) {
+            guardGen.incrementAndGet()
+            guard = BweGuard(ladder(c), degradeN)
+            choice = c
+            want = guard.level; wantSrc = "用户"
+        }
+        log("高频补全：用户选择 ${old.name} → ${c.name}" + (if (missing) "（${c.name} 模型没加载，按普通重采样）" else "") +
+            (if (want == level && !(level == BweLevel.PLAIN && offNow != (c == BweChoice.OFF))) "，级别不变（${level.name}）" else "，目标 ${label(want, c == BweChoice.OFF)}"))
+        if (want == level) offNow = level == BweLevel.PLAIN && c == BweChoice.OFF
+    }
+
+    /** 决定要不要开始切换（输出线程）：[n] 本次输出样本数 */
+    private fun decide(realignOk: Boolean, n: Int) {
+        val w = want
+        if (w == level) { pending = null; realignWaited = 0; return }
+        if (pending == w) return
+        val inc = lagOf(w) > delay
+        val maxWait = realignMaxMs.toLong() * BweDsp.SR / 1000
+        if (inc && !realignOk && realignWaited < maxWait) {
+            if (realignWaited == 0L) log("高频补全：${label(level, offNow)} → ${label(w, choice == BweChoice.OFF)} 要把额外延迟从 $delayMs 加到 ${lagOf(w) * 1000 / BweDsp.SR}ms，等静音时再对齐（最多 ${realignMaxMs / 1000}s）")
+            realignWaited += n; pending = null; return
+        }
+        if (inc && !realignOk) log("高频补全：${realignMaxMs / 1000}s 内没等到静音，直接对齐")
+        pending = w; pendSrc = wantSrc; realignWaited = 0
+    }
+
+    /**
+     * 输入 16 kHz（MeanVC2 输出），返回 3 × 输入个 48 kHz 样本。
+     * [realignOk]：这批输出反正会被压成静音（调用方的门限静音），延迟变大的切换可以在这里做（见类说明）。
+     */
+    fun process(y16: FloatArray, realignOk: Boolean = true): FloatArray {
+        req.getAndSet(null)?.let { applyChoice(it) }
+        decide(realignOk, y16.size * 3)
         pending?.let { if (g == 0f) jump(it) }
         val y48 = up.process(y16)
         in48.append(y48); in16.append(y16)
         submitNew()
+        decide(realignOk, 0)   // 本次提交的块可能刚触发了自动降级：本批就开始淡出（与原降级路径一致）
         val out = FloatArray(y48.size)
         val pend = pending != null
         for (i in out.indices) {
             val p = outPos + i
             var plain = in48.get(p)
-            if (jumpLeft > 0) {     // 降级跳转：旧时间轴 → 新时间轴交叉淡化
+            if (jumpLeft > 0) {     // 切换跳转：旧时间轴 → 新时间轴交叉淡化（延迟变小时新轴在前，变大时新轴在后）
                 val w = 1f - (jumpLeft - 0.5f) / XF_SMOOTH
                 plain = w * plain + (1 - w) * in48.get(p - jumpDelta); jumpLeft--
             }
@@ -136,9 +221,9 @@ class BweStream(
             out[i] = lr.low(plain) + lr.high(hpIn)
         }
         outPos += out.size
-        // 留下：还要输出的部分、跳转淡化要读的旧时间轴、下一个窗口的起点
+        // 留下：还要输出的部分、跳转淡化要读的旧时间轴、下一个窗口的起点，以及以后切到延迟更大的级别时要回头读的那段
         val gg = geo
-        var keepFrom = outPos - (if (jumpLeft > 0) jumpDelta else 0L)
+        var keepFrom = minOf(outPos, outPos - (if (jumpLeft > 0) jumpDelta else 0L)) - keepExtra
         if (gg != null) keepFrom = minOf(keepFrom, cut - gg.ctxL)
         in48.trim(keepFrom); in16.trim(Math.floorDiv(keepFrom, 3L))
         return out
@@ -147,7 +232,8 @@ class BweStream(
     /** 新到齐的部分作为一块提交 */
     private fun submitNew() {
         val gg = geo ?: return
-        if (level == BweLevel.PLAIN || pending != null) return
+        // 切换中高频还没淡完（用户切换在调用开头才定下）：本批仍要补全，淡出才有东西可淡
+        if (level == BweLevel.PLAIN || (pending != null && g == 0f)) return
         val c = gg.cut(in48.end)
         if (c <= cut) return
         val a = cut; val b = c; cut = c
@@ -164,6 +250,7 @@ class BweStream(
         val w16 = if (gg.grid % 3 == 0 && s0 % 3 == 0L) in16.copy(s0 / 3, win / 3) else EMPTY
         val m = models[level]
         val lv = level
+        val myG = guardGen.get()
         inflight.incrementAndGet()
         val job = Runnable {
             try {
@@ -175,10 +262,10 @@ class BweStream(
                         blk.seg = gg.keep(y, len)
                         val ms = (System.nanoTime() - t0) / 1e6
                         note(ms)
-                        guard.onBlock(ms, waitMax)?.let { nl -> degraded(lv, nl, "连续 $degradeN 块耗时超过 ${"%.0f".format(waitMax)}ms（最近 ${"%.0f".format(ms)}ms）") }
+                        synchronized(lock) { if (guardGen.get() == myG) guard.onBlock(ms, waitMax)?.let { nl -> degraded(lv, nl, "连续 $degradeN 块耗时超过 ${"%.0f".format(waitMax)}ms（最近 ${"%.0f".format(ms)}ms）") } }
                     } catch (t: Throwable) {
                         if (t is InterruptedException) throw t
-                        guard.onError()?.let { nl -> degraded(lv, nl, "出错：${t.message ?: t.javaClass.simpleName}") }
+                        synchronized(lock) { if (guardGen.get() == myG) guard.onError()?.let { nl -> degraded(lv, nl, "出错：${t.message ?: t.javaClass.simpleName}") } }
                     }
                 }
             } catch (_: InterruptedException) { Thread.currentThread().interrupt()   // close() 时打断，安静退出
@@ -220,27 +307,39 @@ class BweStream(
         return b.seg
     }
 
+    /** 后台线程（持 [lock]）：状态机给出降一级 */
     private fun degraded(from: BweLevel, to: BweLevel, why: String) {
         degrades++
-        pending = to
-        log("高频补全：降级 ${from.name} → ${to.name}（$why），不影响变声")
+        want = to; wantSrc = "自动"
+        log("高频补全：自动降级 ${from.name} → ${to.name}（$why），不影响变声")
     }
 
-    /** 降级落地（高频已淡出到 0）：输出时间轴前跳到新级别的延迟，丢掉多出来的缓冲 */
+    /**
+     * 切换落地（高频已淡出到 0）：输出时间轴按新旧延迟差挪动，跳点交叉淡化 10 ms。
+     * 延迟变小：往前跳，丢掉多出来的缓冲；延迟变大：往后挪，挪的那段重放（调用方挑静音时做，见 [decide]）。
+     */
     private fun jump(to: BweLevel) {
         pending = null
         val ng = geos[to]?.takeIf { to != BweLevel.PLAIN && to in models }
         val nd = ng?.lag ?: 0
         val d = delay - nd
         val oldMs = delayMs
+        val from = label(level, offNow)
+        val offTo = to == BweLevel.PLAIN && choice == BweChoice.OFF
         gen.incrementAndGet()
         queue.clear(); cur = null; curHf = null; fade = null
-        level = to; geo = ng
-        if (d > 0) { outPos += d; jumpLeft = XF_SMOOTH; jumpDelta = d.toLong(); delay = nd }
+        level = to; geo = ng; offNow = offTo
+        if (d != 0) { outPos += d; jumpLeft = XF_SMOOTH; jumpDelta = d.toLong(); delay = nd }
         if (ng != null) { join = OverlapJoin(ng.xf); cut = Math.floorDiv(outPos, ng.grid.toLong()) * ng.grid }
         synchronized(times) { times.clear() }
+        synchronized(waits) { waits.clear() }
         waitBudgetMs = waitMax
-        log("高频补全：已切到 ${to.name}，额外延迟 $oldMs → ${delayMs}ms（丢弃 ${maxOf(0, d) * 1000 / BweDsp.SR}ms 缓冲，跳点交叉淡化 ${XF_SMOOTH * 1000 / BweDsp.SR}ms）")
+        val how = when {
+            d > 0 -> "丢弃 ${d * 1000 / BweDsp.SR}ms 缓冲"
+            d < 0 -> "输出时间轴后移 ${-d * 1000 / BweDsp.SR}ms 重新对齐"
+            else -> "延迟不变"
+        }
+        log("高频补全：已切到 ${label(to, offTo)}（$pendSrc，$from → ${label(to, offTo)}），额外延迟 $oldMs → ${delayMs}ms（$how，跳点交叉淡化 ${XF_SMOOTH * 1000 / BweDsp.SR}ms）")
     }
 
     private fun note(ms: Double) {
@@ -262,18 +361,29 @@ class BweStream(
         val l = synchronized(times) { times.toList().sorted() }
         val w = synchronized(waits) { waits.toList().sorted() }
         fun q(x: List<Double>, f: Double) = if (x.isEmpty()) 0.0 else x[((x.size - 1) * f).toInt()]
+        if (level == BweLevel.PLAIN && offNow) { maxMs = 0.0; return "高频补全 关" }
         val s = "高频补全 ${level.name} 块=$blocks 块耗时p50=${"%.0f".format(q(l, .5))}ms 最长=${"%.0f".format(maxMs)}ms " +
             "等待p50=${"%.0f".format(q(w, .5))}ms p95=${"%.0f".format(q(w, .95))}ms 上限=${"%.0f".format(waitBudgetMs)}ms 断流=$misses 降级=$degrades 额外延迟=${delayMs}ms+等待"
         maxMs = 0.0
         return s
     }
     /** 调用内等待的 p50（ms），给 perf 的延迟估计 */
-    fun waitP50(): Long = synchronized(waits) { val x = waits.toList().sorted(); if (x.isEmpty()) 0L else x[(x.size - 1) / 2].toLong() }
+    fun waitP50(): Long = if (level == BweLevel.PLAIN) 0L else synchronized(waits) { val x = waits.toList().sorted(); if (x.isEmpty()) 0L else x[(x.size - 1) / 2].toLong() }
 
     /** 重新开始（静音后再开口）：清掉内容，延迟按当前级别（开头 [delay] 个样本输出静音） */
     fun reset() {
         gen.incrementAndGet()
-        pending?.let { p -> pending = null; val ng = geos[p]?.takeIf { p != BweLevel.PLAIN && p in models }; level = p; geo = ng; delay = ng?.lag ?: 0 }
+        req.getAndSet(null)?.let { applyChoice(it) }
+        // 没有输出在途：要切的级别直接落地，不用淡化、不用等静音
+        val t = want
+        pending = null; realignWaited = 0
+        if (t != level) {
+            val oldMs = delayMs; val from = label(level, offNow)
+            val ng = geos[t]?.takeIf { t != BweLevel.PLAIN && t in models }
+            level = t; geo = ng; delay = ng?.lag ?: 0; offNow = t == BweLevel.PLAIN && choice == BweChoice.OFF
+            log("高频补全：已切到 ${label(t, offNow)}（$wantSrc，$from → ${label(t, offNow)}，重新开始时），额外延迟 $oldMs → ${delayMs}ms")
+        }
+        synchronized(waits) { waits.clear() }
         queue.clear(); cur = null; curHf = null; fade = null
         up.reset(); lr.reset(); join = OverlapJoin(geo?.xf ?: 1)
         in48.clear(); in16.clear()

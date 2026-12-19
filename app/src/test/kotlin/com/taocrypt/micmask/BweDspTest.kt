@@ -133,7 +133,7 @@ class BweDspTest {
         assertEquals(3, lavaCalls)
         assertEquals("降到普通重采样后不再有额外延迟", 0, s.delay)
         assertTrue(logs.joinToString(), logs.any { it.contains("LAVASR → NOVASR") } && logs.any { it.contains("NOVASR → PLAIN") })
-        assertTrue(logs.joinToString(), logs.any { it.contains("已切到 NOVASR") } && logs.any { it.contains("已切到 PLAIN") })
+        assertTrue(logs.joinToString(), logs.any { it.contains("已切到 NOVASR（自动") } && logs.any { it.contains("已切到 PLAIN（自动") })
         // 降级后输出 ≈ 普通重采样：有声、没有爆音、跳点没有咔哒（相邻差不超过正弦本身的量级）
         val tail = out.copyOfRange(out.size / 2, out.size)
         val rms = sqrt(tail.sumOf { (it * it).toDouble() } / tail.size)
@@ -217,6 +217,121 @@ class BweDspTest {
         val o = s.process(FloatArray(1920) { 0.2f })
         assertEquals(5760, o.size)
         for (t in 0 until 242) assertEquals(0f, o[t], 0f)      // 开头 delay 个样本静音
+    }
+
+    private fun feedQ(s: BweStream, x16: FloatArray, quiet: Boolean, chunk: Int = 1920): FloatArray {
+        val out = ArrayList<Float>(); var i = 0
+        while (i < x16.size) { val n = minOf(chunk, x16.size - i); out += s.process(x16.copyOfRange(i, i + n), quiet).toList(); i += n }
+        return out.toFloatArray()
+    }
+    private fun maxStep(x: FloatArray): Float { var m = 0f; for (i in 1 until x.size) m = maxOf(m, abs(x[i] - x[i - 1])); return m }
+    private fun sine(n: Int, f: Double = 330.0) = FloatArray(n) { (0.3 * sin(2 * PI * f * it / 16000)).toFloat() }
+
+    @Test fun userOffOnSwitchNoJump() {
+        // 开 → 关：立即降到普通重采样、延迟 0；关 → 开：延迟加回 1023，两次跳点都交叉淡化，没有咔哒
+        val id = BweModel { w48, _ -> w48.copyOf() }
+        val logs = ArrayList<String>()
+        val s = BweStream(mapOf(BweLevel.LAVASR to id), mapOf(BweLevel.LAVASR to lavaGeo), async = false, log = { logs += it })
+        val x = sine(48000)
+        val a = feed(s, x.copyOfRange(0, 16000))
+        s.select(BweChoice.OFF)
+        val b = feed(s, x.copyOfRange(16000, 32000))
+        assertEquals(BweLevel.PLAIN, s.level); assertEquals(0, s.delay)
+        assertEquals("高频补全 关", s.stats())
+        assertEquals(0L, s.waitP50())
+        assertTrue(logs.joinToString(), logs.any { it.contains("用户选择 AUTO → OFF") } && logs.any { it.contains("（用户，LAVASR → 关），额外延迟 21 → 0ms") })
+        s.select(BweChoice.AUTO)
+        val c = feed(s, x.copyOfRange(32000, 48000))
+        assertEquals(BweLevel.LAVASR, s.level); assertEquals(1023, s.delay)
+        assertTrue(logs.joinToString(), logs.any { it.contains("（用户，关 → LAVASR），额外延迟 0 → 21ms") })
+        assertTrue(s.stats().startsWith("高频补全 LAVASR"))
+        val all = a + b + c
+        assertEquals(16000 * 3 * 3, all.size)
+        assertTrue("最大相邻差 ${maxStep(all)}", maxStep(all) < 0.02f)
+        // 重新开上之后与普通路（延迟 1023）一致
+        val ref = feed(BweStream(emptyMap(), emptyMap(), async = false), sine(48000))
+        var e = 0.0
+        for (t in all.size - 12000 until all.size) e = maxOf(e, abs((all[t] - ref[t - 1023]).toDouble()))
+        assertTrue("重新开上后与普通路差 $e", e < 1e-3)
+    }
+
+    @Test fun userSwitchHfEnvelopeSmooth() {
+        // 补全路带 12 kHz 成分：关 / 开 / 换引擎时高频包络都应渐变，不硬切
+        val hf = hfModel()
+        val s = BweStream(mapOf(BweLevel.LAVASR to hf, BweLevel.NOVASR to hfModel()), mapOf(BweLevel.LAVASR to lavaGeo, BweLevel.NOVASR to novaGeo), async = false)
+        val q = FloatArray(16000) { 1e-4f }
+        val parts = ArrayList<FloatArray>()
+        parts += feed(s, q)
+        s.select(BweChoice.NOVASR); parts += feed(s, q); assertEquals(BweLevel.NOVASR, s.level); assertEquals(242, s.delay)
+        s.select(BweChoice.OFF); parts += feed(s, q); assertEquals(BweLevel.PLAIN, s.level)
+        s.select(BweChoice.LAVASR); parts += feed(s, q); assertEquals(BweLevel.LAVASR, s.level); assertEquals(1023, s.delay)
+        val all = parts.reduce { x, y -> x + y }
+        val st = maxEnvStep(all, 1023)
+        assertTrue("高频包络最大跳变 $st", st < 0.02f)
+    }
+
+    @Test fun realignWaitsForQuiet() {
+        // 关 → 开要把延迟加大：说话中（realignOk=false）先等，等到静音再对齐；等满 realignMaxMs 也会对齐
+        val id = BweModel { w48, _ -> w48.copyOf() }
+        val logs = ArrayList<String>()
+        val s = BweStream(mapOf(BweLevel.LAVASR to id), mapOf(BweLevel.LAVASR to lavaGeo), async = false, choice = BweChoice.OFF, realignMaxMs = 500, log = { logs += it })
+        assertEquals(BweLevel.PLAIN, s.level); assertEquals(0, s.delay); assertEquals("高频补全 关", s.stats())
+        feedQ(s, sine(3200), quiet = false)
+        s.select(BweChoice.AUTO)
+        feedQ(s, sine(1920 * 3), quiet = false)                // 360 ms < 500 ms：还在等
+        assertEquals(BweLevel.PLAIN, s.level)
+        assertTrue(logs.joinToString(), logs.any { it.contains("等静音时再对齐") })
+        feedQ(s, sine(1920), quiet = true)                     // 静音到了：对齐
+        assertEquals(BweLevel.LAVASR, s.level)
+        // 超时路径
+        s.select(BweChoice.OFF); feedQ(s, sine(1920 * 2), quiet = false); assertEquals(BweLevel.PLAIN, s.level)
+        s.select(BweChoice.LAVASR)
+        feedQ(s, sine(1920 * 6), quiet = false)                // 720 ms > 500 ms
+        assertEquals(BweLevel.LAVASR, s.level)
+        assertTrue(logs.joinToString(), logs.any { it.contains("没等到静音，直接对齐") })
+    }
+
+    @Test fun manualOverridesAutoDegrade() {
+        // 自动：LavaSR 太慢降到 NovaSR；手选 LavaSR 覆盖自动（梯子只剩 LavaSR → 普通），太慢就降到普通、不经 NovaSR；
+        // 再选自动：状态机从 LavaSR 重新开始，又降回 NovaSR
+        val slowLava = BweModel { w48, _ -> Thread.sleep(35); w48.copyOf() }
+        val nova = BweModel { w48, _ -> w48.copyOf() }
+        val logs = ArrayList<String>()
+        val s = BweStream(mapOf(BweLevel.LAVASR to slowLava, BweLevel.NOVASR to nova), mapOf(BweLevel.LAVASR to lavaGeo, BweLevel.NOVASR to novaGeo),
+            degradeN = 2, async = false, waitMax = 20.0, log = { logs += it })
+        val x = sine(16000 * 4)                                  // 一条连续的正弦，分段喂
+        var pos = 0
+        fun next(n: Int) = x.copyOfRange(pos, pos + n).also { pos += n }
+        val out = ArrayList<FloatArray>()
+        out += feed(s, next(16000)); assertEquals(BweLevel.NOVASR, s.level)
+        s.select(BweChoice.LAVASR)
+        out += feed(s, next(1920 * 2)); assertEquals("手选立即覆盖自动降级", BweLevel.LAVASR, s.level)
+        val iUser = logs.indexOfFirst { it.contains("用户选择 AUTO → LAVASR") }
+        out += feed(s, next(16000)); assertEquals(BweLevel.PLAIN, s.level); assertEquals(0, s.delay)
+        assertTrue(logs.joinToString(), logs.drop(iUser).any { it.contains("自动降级 LAVASR → PLAIN") })
+        assertTrue("手选 LavaSR 时不降到 NovaSR", logs.drop(iUser).none { it.contains("自动降级 LAVASR → NOVASR") })
+        assertTrue("自动降到普通不是用户关：统计行照常", s.stats().startsWith("高频补全 PLAIN"))
+        s.select(BweChoice.AUTO)
+        out += feed(s, next(16000)); assertEquals(BweLevel.NOVASR, s.level); assertEquals(242, s.delay)
+        assertTrue(logs.joinToString(), logs.any { it.contains("（用户，PLAIN → LAVASR）") } && logs.count { it.contains("自动降级 LAVASR → NOVASR") } == 2)
+        val all = out.reduce { a, b -> a + b }
+        assertTrue("最大相邻差 ${maxStep(all)}", maxStep(all) < 0.02f)
+        // 已在自动时再选自动：不动
+        val n = logs.size; s.select(BweChoice.AUTO); feed(s, next(1920))
+        assertEquals(n, logs.size); assertEquals(BweLevel.NOVASR, s.level)
+    }
+
+    @Test fun resetAppliesPendingChoice() {
+        val id = BweModel { w48, _ -> w48.copyOf() }
+        val s = BweStream(mapOf(BweLevel.NOVASR to id), mapOf(BweLevel.NOVASR to novaGeo), async = false, choice = BweChoice.OFF)
+        feed(s, FloatArray(4000) { 0.1f })
+        s.select(BweChoice.NOVASR); s.reset()
+        assertEquals(BweLevel.NOVASR, s.level); assertEquals(242, s.delay)
+        val o = s.process(FloatArray(1920) { 0.2f })
+        for (t in 0 until 242) assertEquals(0f, o[t], 0f)
+        // 选了没加载的引擎：按普通重采样
+        s.select(BweChoice.LAVASR); feed(s, FloatArray(1920 * 2))
+        assertEquals(BweLevel.PLAIN, s.level)
     }
 
     @Test fun offlineLengthAndIdentity() {

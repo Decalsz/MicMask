@@ -20,7 +20,8 @@ import java.io.File
  *
  * 精度「自动」：实时用 int8（沙箱单线程 RTF 0.016），离线用 fp16（高频段相对 fp32 SNR 15.5 dB，int8 只有 5.2 dB）。
  * 模型放在 MeanVc2Store 目录的 sr/ 下，从模型仓库 meanvc2/hashes.json 的 sets（[SET_FP16] / [SET_INT8] / [SET_NOVA]）下载、校验。
- * 交给 shell（实时）时用 [SHELL_LAVA] / [SHELL_NOVA] 两个名字：只送当前设置要用的文件，shell 收到就开、没收到就是关。
+ * 交给 shell（实时）时用 [SHELL_LAVA] / [SHELL_NOVA] 两个名字：下载过就送（LavaSR 只送实时精度那一份），开关 / 引擎经 TX_LIVE_TUNE 的 [liveMode]
+ * 实时下发（变声中改了下一块就切）；精度要换文件，下次开始变声生效。
  */
 object BweSr {
     enum class Engine { AUTO, LAVASR, NOVASR }
@@ -92,14 +93,15 @@ object BweSr {
     }
     fun missingSets(ctx: Context) = neededSets(engine(ctx), prec(ctx)).filterNot { MeanVc2Store.srReady(ctx, it) }
 
-    /** 实时要交给 shell 的名字（开关关、不是声纹音色或文件不在时为空） */
-    fun liveNames(ctx: Context): List<String> {
-        if (!on(ctx)) return emptyList()
-        val e = engine(ctx)
-        return listOfNotNull(SHELL_LAVA.takeIf { e != Engine.NOVASR && MeanVc2Store.srReady(ctx, liveSet(prec(ctx))) },
-            SHELL_NOVA.takeIf { e != Engine.LAVASR && MeanVc2Store.srReady(ctx, SET_NOVA) })
-    }
-    /** shell 名 → 本地文件（ModelStore.locate 用；App 进程内的引擎也经它取，所以同样受开关和引擎约束，关时返回 null） */
+    /**
+     * 实时要交给 shell 的名字：下载过的都送（不看开关和引擎），这样变声中打开 / 换引擎不用重启变声。
+     * shell 侧关着时不加载会话（MeanVc2Live.syncBwe），只占拷贝的磁盘。
+     */
+    fun liveNames(ctx: Context): List<String> =
+        listOfNotNull(SHELL_LAVA.takeIf { MeanVc2Store.srReady(ctx, liveSet(prec(ctx))) }, SHELL_NOVA.takeIf { MeanVc2Store.srReady(ctx, SET_NOVA) })
+    /** 下发给 shell 的开关 / 引擎（TX_LIVE_TUNE 末尾）：0 关、1 自动、2 LavaSR、3 NovaSR，对应 MeanVc2Live.bweMode */
+    fun liveMode(ctx: Context): Int = if (!on(ctx)) 0 else 1 + engine(ctx).ordinal
+    /** shell 名 → 本地文件（ModelStore.locate 用；App 进程内的引擎也经它取） */
     fun locateShell(ctx: Context, name: String): File? = if (name !in liveNames(ctx)) null else when (name) {
         SHELL_LAVA -> MeanVc2Store.srFile(ctx, liveSet(prec(ctx)))
         SHELL_NOVA -> MeanVc2Store.srFile(ctx, SET_NOVA)
@@ -151,8 +153,8 @@ object BweSr {
     /** 实时几何：LavaSR 按精度，NovaSR 固定 */
     fun geos(m: Models) = mapOf(BweLevel.LAVASR to (if (m.lavaFp16) LAVA_FP16 else LAVA_INT8), BweLevel.NOVASR to NOVA)
     /** 实时流（48 kHz 输出，额外延迟见 [BweStream.delay] + 调用内等待） */
-    fun stream(m: Models, log: (String) -> Unit) = BweStream(m.map(), geos(m), DEGRADE_N,
-        waitPad = WAIT_PAD_MS, waitMin = WAIT_MIN_MS, waitMax = WAIT_MAX_MS, log = log)
+    fun stream(m: Models, choice: BweChoice = BweChoice.AUTO, log: (String) -> Unit) = BweStream(m.map(), geos(m), DEGRADE_N,
+        waitPad = WAIT_PAD_MS, waitMin = WAIT_MIN_MS, waitMax = WAIT_MAX_MS, choice = choice, log = log)
 
     /** 整段（16 kHz → 48 kHz）；[m] 为 null 或没模型时普通重采样。LavaSR 出错时退到 NovaSR，再退到普通重采样 */
     fun process(pcm16k: FloatArray, m: Models?, progress: (Float) -> Unit = {}): FloatArray {

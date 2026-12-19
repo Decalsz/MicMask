@@ -494,7 +494,7 @@ class InjectorService : Binder {
                     models.keys.filter { it.contains("_stream") }.forEach { models.remove(it) }
                     // MeanVC2 声纹音色（feat/meanvc2）：声纹文件只在这次送来时有效，换回 RVC 音色就不在了 → 引擎走 RVC
                     val hadMv2 = models.remove(com.taocrypt.micmask.MeanVc2Stream.SHELL_EMB) != null
-                    // 高频补全模型（mv2_sr_*）同样只在这次送来时有效：App 里关了开关就不再送，shell 侧随之关闭
+                    // 高频补全模型（mv2_sr_*）同样只在这次送来时有效：App 下载过就送，开关 / 引擎另经 TX_LIVE_TUNE（tuneBwe）实时下发
                     models.keys.filter { it.startsWith(com.taocrypt.micmask.BweSr.SHELL_PREFIX) }.forEach { models.remove(it) }
                     repeat(n) {
                         val name = data.readString() ?: ""
@@ -1996,6 +1996,8 @@ class InjectorService : Binder {
     @Volatile private var tuneFormantAlgo = 0
     /** 首句缓冲保护（PR #9，实验）：追加在共振峰算法之后（旧版 App 不传 → 关）；只在骁龙生效，即时生效 */
     @Volatile private var tuneFirstSpeechGuard = false
+    /** MeanVC2 高频补全开关 / 引擎（0 关 1 自动 2 LavaSR 3 NovaSR，-1 = 旧版 App 没传），追加在首句缓冲保护之后；变声中改了即交给 MeanVc2Live 下一块切换 */
+    @Volatile private var tuneBwe = -1
     private val firstSpeechGuardOn get() = CpuPin.qualcomm && tuneFirstSpeechGuard
     @Volatile private var tunePl = false
     @Volatile private var tuneDnIn = false
@@ -2137,6 +2139,12 @@ class InjectorService : Binder {
                                 val fg = d.dataAvail() >= 4 && d.readInt() != 0
                                 if (fg != tuneFirstSpeechGuard) slog('I', "首句缓冲保护 → ${if (fg) "开" else "关"}${if (fg && !CpuPin.qualcomm) "（非骁龙，不生效）" else ""}")
                                 tuneFirstSpeechGuard = fg
+                                // MeanVC2 高频补全开关 / 引擎：追加在首句缓冲保护之后（旧版 App 不传 → -1，按收到的模型文件走「自动」）
+                                if (d.dataAvail() >= 4) {
+                                    val bm = d.readInt().coerceIn(-1, 3)
+                                    if (bm != tuneBwe) slog('I', "高频补全 → ${com.taocrypt.micmask.LiveRvc.bweModeLabel(bm)}${if (engine?.mv2Active == true) "（变声中，下一块切换）" else ""}")
+                                    tuneBwe = bm
+                                }
                             }
                         }
                     }
@@ -2146,7 +2154,7 @@ class InjectorService : Binder {
         }
         engine?.voiceprint(vpEffective(), tuneVpThr, tuneVpEmb)
         val plChanged = engine?.let { it.phaseLock != tunePl } ?: false
-        engine?.let { it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut; it.protectFirstSpeech = firstSpeechGuardOn }
+        engine?.let { it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut; it.protectFirstSpeech = firstSpeechGuardOn; it.bweMode = tuneBwe }
         slog('I', "音色参数：响度跟随=$tuneRms 共振峰=$tuneFormant 共振峰算法=${com.taocrypt.micmask.LiveRvc.formantAlgoLabel(tuneFormantAlgo)} 相位锁定=$tunePl 输入降噪=$tuneDnIn 输出降噪=$tuneDnOut 后期=${postFxLabel(fxPostSrc)}" +
             if (CpuPin.qualcomm) " 首句缓冲保护=${if (tuneFirstSpeechGuard) "开" else "关"}" else "")
         engine?.indexRate = tuneIdx; engine?.protect = tuneProtect; engine?.adpfTight = tuneAdpf
@@ -2250,6 +2258,7 @@ class InjectorService : Binder {
             it.pinBig = tunePin; it.indexRate = tuneIdx; it.protect = tuneProtect; it.adpfTight = tuneAdpf; it.setVocoder(tuneVoc)
             it.schedPr3 = schedPr3; it.backlogMode = tuneBacklog; it.npuGreyNeon = tuneNpuGrey
             it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut
+            it.bweMode = tuneBwe
             it.voiceprint(vpEffective(), tuneVpThr, tuneVpEmb)
             it.focus = focus
             // after-211：本次变声会话的降档记录跨引擎重建保留（改参数重载后直接沿用降后的块长），停止变声时清除

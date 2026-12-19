@@ -1516,6 +1516,8 @@ object MicInjector {
     @Volatile var tuneBtLazy = false
     /** 首句缓冲保护（PR #9，实验，默认关；只对骁龙生效） */
     @Volatile var tuneFirstSpeechGuard = false
+    /** MeanVC2 高频补全开关 / 引擎（BweSr.liveMode：0 关 1 自动 2 LavaSR 3 NovaSR），变声中改了经 pushTune 实时下发 */
+    @Volatile var tuneBwe = 0
     private fun writeTune(d: android.os.Parcel, tier: Int = tuneTier, voc: Int = tuneVoc, feat: Int = tuneFeat, syn: Int = tuneSyn) { d.writeInt(tier); d.writeFloat(tuneGate); d.writeInt(feat); d.writeInt(syn); d.writeInt(if (tunePin) 1 else 0); d.writeFloat(tuneIdx); d.writeInt(voc); d.writeFloat(tuneRms); d.writeFloat(tuneFormant); d.writeInt(if (tunePl) 1 else 0); d.writeInt(if (tuneDnIn) 1 else 0); d.writeInt(if (tuneDnOut) 1 else 0); d.writeInt(tuneMic)
         // 声纹门限（追加在末尾，旧版 shell 读到 tuneMic 就停，兼容）
         val e = tuneVpEmb
@@ -1538,6 +1540,8 @@ object MicInjector {
         d.writeInt(tuneFormantAlgo)
         // 首句缓冲保护（PR #9，实验）：追加在共振峰算法之后；旧版 shell 读完共振峰算法就停，忽略此字段（= 关）
         d.writeInt(if (tuneFirstSpeechGuard) 1 else 0)
+        // MeanVC2 高频补全开关 / 引擎：追加在首句缓冲保护之后；旧版 shell 读完首句缓冲保护就停，忽略此字段（按送到的模型文件走）
+        d.writeInt(tuneBwe)
     }
     /** 变声中录入声纹门限的进度 / 结果（TX_VP_ENROLL 应答）；state 见 InjectorService.TX_VP_ENROLL */
     class VpEnroll(val state: Int, val sec: Int, val levelDb: Float, val err: Int, val detail: String,

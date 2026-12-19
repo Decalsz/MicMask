@@ -2301,10 +2301,8 @@
   "试听高频补全版": "Preview the restored version",
   "正在用高频补全版（48 kHz），关掉可对比原版": "Playing the high-frequency restored version (48 kHz); turn off to compare with the original",
   "正在用原版（16 kHz），打开可对比高频补全版": "Playing the original (16 kHz); turn on to compare with the restored version",
-  "高频补全开": "HF restoration on",
-  "高频补全关": "HF restoration off",
   "高频补全": "High-frequency restoration",
-  "只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关，改动在下次开始变声时生效": "Only for voiceprint voices (MeanVC2): restores the high frequencies above 8 kHz that the 16 kHz output lacks, for a brighter, clearer voice. Recording conversion and the preview after extraction process the whole clip; live voice changing adds about {0} ms of latency and some CPU load, and switches to a lighter method automatically if the phone can't keep up, without affecting voice changing. Experimental, off by default; changes take effect the next time you start voice changing",
+  "只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关；变声中打开、关闭或换引擎即时生效": "Only for voiceprint voices (MeanVC2): restores the high frequencies above 8 kHz that the 16 kHz output lacks, for a brighter, clearer voice. Recording conversion and the preview after extraction process the whole clip; live voice changing adds about {0} ms of latency and some CPU load, and switches to a lighter method automatically if the phone can't keep up, without affecting voice changing. Experimental, off by default; turning it on or off or switching engines during voice changing takes effect immediately",
   "引擎": "Engine",
   "只用 LavaSR，手机跟不上时改为普通重采样": "LavaSR only; falls back to plain resampling if the phone can't keep up",
   "只用 NovaSR：模型很小、更省电，高频效果弱一些": "NovaSR only: a very small model that saves power, with weaker high frequencies",
@@ -2324,5 +2322,7 @@
   "LavaSR fp16（整段处理）": "LavaSR fp16 (whole-clip processing)",
   "LavaSR int8（实时）": "LavaSR int8 (live)",
   "模型署名与许可：LavaSR 和 NovaSR 均由 Yatharth Sharma 开发，以 Apache License 2.0 发布；MicMask 使用的是转换为 ONNX 的版本（含 fp16 / int8 派生版本）。详见「关于 MicMask」里的第三方声明。": "Attribution and license: LavaSR and NovaSR are developed by Yatharth Sharma and released under the Apache License 2.0; MicMask uses versions converted to ONNX (including fp16 / int8 derivatives). See the third-party notices in \"About MicMask\".",
-  "实时变声开着高频补全时，延迟多约 {0} ms，耗电和发热也会增加。": "With high-frequency restoration on, live voice changing has about {0} ms more latency and uses more power and heat."
+  "实时变声开着高频补全时，延迟多约 {0} ms，耗电和发热也会增加。": "With high-frequency restoration on, live voice changing has about {0} ms more latency and uses more power and heat.",
+  "只对声纹音色（MeanVC2）生效": "Only for voiceprint voices (MeanVC2)",
+  "变声中修改精度，下次开始变声生效": "Precision changes made during voice changing take effect the next time you start"
 }

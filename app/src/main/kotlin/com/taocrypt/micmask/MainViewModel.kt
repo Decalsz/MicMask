@@ -1562,6 +1562,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         inj.tuneMic = aiMic()
         inj.tuneBtLazy = btLazy()
         inj.tuneFirstSpeechGuard = aiFirstSpeechGuard()
+        inj.tuneBwe = BweSr.liveMode(ctx)
         inj.tuneAec = aecMode()
         inj.tuneCallRecycle = callRecycle()
         syncVp()
@@ -1965,7 +1966,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * MeanVC2 文件，先弹「没有启用官方模型仓库」提示；用户点「仍然下载」后本进程不再拦，并重新执行 [retry]。
      * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里资源下载页的锚点，见 ResourcePage.anchors；kind 非 0 时为 meanvc2-base）。返回 true = 已拦下
      */
-    // ---------------------------------------------------------------- 高频补全（设置 → 高级，默认关）
+    // ---------------------------------------------------------------- 高频补全（变声页 AI「高级」，默认关）
+    /**
+     * 开关 / 引擎改了：更新下发值，变声中立即经 TX_LIVE_TUNE 推给 shell（MeanVc2Live 下一块切换）。精度不推：shell 只有已拷贝的那份 LavaSR，下次开始变声生效
+     */
+    private fun bwePush() {
+        val m = BweSr.liveMode(ctx)
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        if (m == inj.tuneBwe) return
+        inj.tuneBwe = m
+        if (_state.value.liveOn) { L.i("UI 高频补全：变声中下发 ${com.taocrypt.micmask.LiveRvc.bweModeLabel(m)}"); Thread { inj.pushTune() }.start() }
+    }
     fun bweOn() = BweSr.on(ctx)
     fun bweEngine() = BweSr.engine(ctx).ordinal
     fun bwePrec() = BweSr.prec(ctx).ordinal
@@ -1992,15 +2003,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setBweOn(v: Boolean) {
-        if (!v) { BweSr.setOn(ctx, false); bweGen.intValue++; return }
+        if (!v) { BweSr.setOn(ctx, false); bweGen.intValue++; bwePush(); return }
         bwePrepareAsk(true)
     }
     fun setBweEngine(i: Int) {
-        BweSr.setEngine(ctx, BweSr.Engine.entries[i.coerceIn(0, 2)]); bweGen.intValue++
+        BweSr.setEngine(ctx, BweSr.Engine.entries[i.coerceIn(0, 2)]); bweGen.intValue++; bwePush()
         if (BweSr.on(ctx) && BweSr.missingSets(ctx).isNotEmpty()) bwePrepareAsk(false)
     }
     fun setBwePrec(i: Int) {
         BweSr.setPrec(ctx, BweSr.Prec.entries[i.coerceIn(0, 2)]); bweGen.intValue++
+        if (_state.value.liveOn) L.i("UI 高频补全精度：变声中修改，下次开始变声生效（shell 里只有本次拷贝的那份 LavaSR）")
         if (BweSr.on(ctx) && BweSr.missingSets(ctx).isNotEmpty()) bwePrepareAsk(false)
     }
     fun bweAskDismiss() { bweAsk.value = null }
@@ -2008,7 +2020,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun bweAskConfirm() {
         val ask = bweAsk.value ?: return
         bweAsk.value = null
-        if (ask.sets.isEmpty()) { BweSr.setOn(ctx, true); bweGen.intValue++; return }
+        if (ask.sets.isEmpty()) { BweSr.setOn(ctx, true); bweGen.intValue++; bwePush(); return }
         if (bweStage.value != null) return
         if (noRepoBlock("高频补全模型", com.taocrypt.micmask.repo.DownloadNetHint.IMPORT_MV2) { bwePrepareAsk(ask.turnOn) }) return
         bweCancel = false
@@ -2022,6 +2034,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 L.i("高频补全：模型下载完成（${ask.sets.joinToString()}）")
                 if (ask.turnOn) BweSr.setOn(ctx, true)
+                bwePush()
                 toast(tr("高频补全模型已下载"))
             } catch (t: Throwable) {
                 L.e("高频补全：模型下载失败", t)
@@ -2034,7 +2047,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun bweCancelDownload() { bweCancel = true }
     fun bweModelBytes() = MeanVc2Store.srBytes(ctx)
-    fun bweDelete() { if (bweStage.value != null) return; MeanVc2Store.deleteSr(ctx); BweSr.setOn(ctx, false); bweGen.intValue++ }
+    fun bweDelete() { if (bweStage.value != null) return; MeanVc2Store.deleteSr(ctx); BweSr.setOn(ctx, false); bweGen.intValue++; bwePush() }
 
     private fun noRepoBlock(what: String, kind: Int = 0, topic: Int = com.taocrypt.micmask.repo.DownloadNetHint.TOPIC_GENERIC, retry: () -> Unit = {}): Boolean {
         val st = com.taocrypt.micmask.repo.RepoGate.check(mvxRepos())

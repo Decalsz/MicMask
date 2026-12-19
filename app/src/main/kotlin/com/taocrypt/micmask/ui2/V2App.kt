@@ -1370,6 +1370,10 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         }
     }
 
+    // ⑤ 高频补全：2026-12-20 从「设置 › 高级」整组搬来（原组只有这一项及其引擎 / 精度 / 删除模型），只挪位置；放在各分组之后、音色独立配置与恢复默认之前（恢复默认不管它）
+    AdvGroupTitle(tr("高频补全"), tr("只对声纹音色（MeanVC2）生效"))
+    BweSettings(vm)
+
     // 音色独立配置总开关（2.1.4-alpha.5 草稿，默认关）：放在「恢复默认」上方，恢复默认的范围随它变
     SwitchPreference(checked = st.voiceCfgOn, onCheckedChange = { vm.setVoiceCfgEnabled(it) }, enabled = st.voicePending.isEmpty(),
         title = tr("音色独立配置"),
@@ -2720,15 +2724,6 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             FoldContent(!f) { RepoSetting(vm, st) }
         }
     }
-    item {
-        var f by rememberFold("adv")
-        val gen = vm.bweGen.intValue
-        val on = remember(gen) { vm.bweOn() }
-        Column {
-            FoldTitle("adv", tr("高级"), if (on) tr("高频补全开") else tr("高频补全关"), f) { f = it }
-            FoldContent(!f) { Card(Modifier.fillMaxWidth().padding(PagePad)) { BweSettings(vm) } }
-        }
-    }
     item { SmallTitle(tr("其他")) }
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
@@ -3413,7 +3408,8 @@ internal fun MagiskAlphaWarning(modifier: Modifier = Modifier) {
 
 
 /**
- * 设置「高级」：MeanVC2 高频补全（默认关）。开开关时弹窗写明要下载的大小（仓库清单实际值，取不到写估计值）与 Apache-2.0 署名。
+ * 变声页 AI「高级」里的「高频补全」（2026-12-20 前在设置「高级」分组）：MeanVC2 高频补全（默认关）。
+ * 开关和引擎变声中即时生效（经 TX_LIVE_TUNE 下发，下一块切换）；LavaSR 精度要换模型文件，下次开始变声生效。开开关时弹窗写明要下载的大小（仓库清单实际值，取不到写估计值）与 Apache-2.0 署名。
  * 引擎：自动 / LavaSR / NovaSR；LavaSR 精度：自动（实时 int8、离线 fp16）/ fp16 / int8。
  */
 @Composable
@@ -3426,7 +3422,7 @@ private fun BweSettings(vm: MainViewModel) {
     val ask by vm.bweAsk.collectAsStateWithLifecycle()
     val size = remember(gen, stage) { vm.bweModelBytes() }
     SwitchPreference(checked = on, onCheckedChange = { vm.setBweOn(it) }, title = tr("高频补全"),
-        summary = tr("只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关，改动在下次开始变声时生效",
+        summary = tr("只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关；变声中打开、关闭或换引擎即时生效",
             com.taocrypt.micmask.BweSr.rtDelayMs(com.taocrypt.micmask.BweSr.Engine.entries.getOrElse(eng) { com.taocrypt.micmask.BweSr.Engine.AUTO }, com.taocrypt.micmask.BweSr.Prec.entries.getOrElse(prec) { com.taocrypt.micmask.BweSr.Prec.AUTO })))
     if (on) {
         GlassDropdownPreference(items = listOf(tr("自动"), "LavaSR", "NovaSR"), selectedIndex = eng, title = tr("引擎"),
@@ -3441,6 +3437,7 @@ private fun BweSettings(vm: MainViewModel) {
                 2 -> tr("实时和整段处理都用 int8：最省电，高频细节差一些")
                 else -> tr("实时变声用 int8（省电），录播转换和试听用 fp16（音质更好）")
             }, onSelectedIndexChange = { vm.setBwePrec(it) })
+        if (eng != 2) Text(tr("变声中修改精度，下次开始变声生效"), Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp), fontSize = 12.sp, color = Summary)
     }
     stage?.let { st ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
