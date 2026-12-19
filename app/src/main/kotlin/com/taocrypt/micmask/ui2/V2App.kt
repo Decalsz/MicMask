@@ -408,7 +408,9 @@ fun V2App(vm: MainViewModel) {
             }
         }
         // latency-help：「延迟太高？」自检弹窗（状态行按钮 / 反馈分流打开）
-        LatencyHelpDialog(vm, st) { goHome(); PageJump.go(1) }
+        LatencyHelpDialog(vm, st, openLink = { goHome(); PageJump.go(1) }, openMv2 = { openSub("mv2extract") })
+        // 「试试 MeanVC2」：跳到「提取音色」页后弹 MeanVC2 与 RVC 对比
+        Mv2CompareDialog()
         // dl-net-hint：下载慢 / 中断网络说明；「打开模型仓库设置」= 设置栏并展开「模型仓库」
         // round5：MeanVC2 下载失败时的「手动导入」（编码器先走许可 / 本人同意弹窗）
         // 用户 12-16 23:37：「还缺基础模型」「MeanVC2 实时套装不完整」点手动导入却没选文件 → 再弹「没有想导入的模型？」指向资源下载页
@@ -1641,7 +1643,7 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
         val mv2 = remember(st.liveVoice, st.liveVoices) { vm.liveVoiceMv2() }
         val miss = remember(st.liveVoice, st.liveVoices, st.dlId, st.importing, st.modelItems, mv2) { if (mv2) vm.mv2MissingFiles().isNotEmpty() else vm.baseMissing() }
         if (miss) Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 8.dp)) {
-            Text(if (mv2) tr("当前声纹音色还缺 MeanVC2 实时套装，暂时用不了：到「提取音色模型」页下载或手动导入，或去官网资源下载页下载「MeanVC2 基础模型」。")
+            Text(if (mv2) tr("当前声纹音色还缺 MeanVC2 实时套装，暂时用不了：到「提取音色」页或官网资源下载页下载「MeanVC2基础模型」手动导入。")
                 else tr("还缺基础模型（HuBERT / RMVPE），音色暂时用不了：先在「设置 → 模型仓库」添加官方模型仓库，再下载任意一个音色。"),
                 Modifier.padding(16.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.error)
         }
