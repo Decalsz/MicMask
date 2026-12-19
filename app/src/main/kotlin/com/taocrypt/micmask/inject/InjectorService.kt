@@ -233,6 +233,9 @@ class InjectorService : Binder {
          * 撤了反而会让它开麦的那一段录到原声（old-dy 日志：撤掉 1.0–1.7 s，期间抖音已开麦）
          */
         const val CALL_WAIT_SELF_S = 5
+        /** 12-19（用户日志 nubia QQ 语音消息）：目标这么久之内录过音，进入通话模式多半是它在放提示音 / 回放，不是来电 → 通话接管至少等 [CALL_WAIT_RECENT_S] s */
+        const val RECENT_REC_NS = 10_000_000_000L
+        const val CALL_WAIT_RECENT_S = 8
         /** round7 N4：开局无障碍录音电平检查窗口（有信号的秒数）、偏低阈值、自动增益目标 */
         const val PRE_LVL_SECS = 5
         const val PRE_LOW_DB = -40f
@@ -3286,6 +3289,7 @@ class InjectorService : Binder {
                     // 第一次只记基线：开始变声时目标已在录不算开麦
                     val rc = recCount()
                     tgtRecNow = rc
+                    if (rc > 0) tgtRecSeenNs = System.nanoTime()
                     // alpha.8：告诉引擎目标录音状态（积压处理在目标没在录 / 刚开麦 2 s 内不丢说话段）；传音发送不管
                     if (liveExternal && !linkTap) engine?.noteTargetRec(rc)
                     if (liveExternal) {
@@ -3294,6 +3298,7 @@ class InjectorService : Binder {
                     // phone15：目标开麦（0 → ≥1）→ 重置快速重新接管的次数；通话模式下自己开的麦 → 学习「会自己开麦」
                     if (tgtPrev == 0 && rc > 0) {
                         retakeCount = 0; ownLoopTries = 0
+                        if (micPinnedWarned) { micPinnedWarned = false; if (micHint.startsWith("目标应用被系统固定到机身麦")) micHint = "" }
                         tgtOpenAtNs = System.nanoTime()
                         runCatching { twBegin() }
                         val m0 = runCatching { am?.mode ?: -9 }.getOrDefault(-9)
@@ -3939,8 +3944,13 @@ class InjectorService : Binder {
                                 // phone15：前台是「会自己开麦」的应用（抖音按住说话等）→ 不先撤注入，等它自己开麦（≤ CALL_WAIT_SELF_S），
                                 // 开麦后若注入没生效由快速重新接管（routeCheck）补救；超时仍没开麦才按老办法撤
                                 val selfPkg = if (callSec >= CALL_WAIT_S) fgSelfOpener() else null
-                                val need = if (selfPkg != null) CALL_WAIT_SELF_S else CALL_WAIT_S
+                                // 12-19（nubia QQ 连发语音：每条录完 QQ 进模式 3 约 3 s，2 s 就撤注入再重建，连撤两次后 QQ 重开的录音落到空的 remote-submix，
+                                // 弹「音频被禁止」）：目标 10 s 内刚录过音 → 至少等 CALL_WAIT_RECENT_S；模式先退出就不撤
+                                val seen = tgtRecSeenNs
+                                val recent = seen != 0L && System.nanoTime() - seen < RECENT_REC_NS
+                                val need = if (selfPkg != null) CALL_WAIT_SELF_S else if (recent) CALL_WAIT_RECENT_S else CALL_WAIT_S
                                 if (selfPkg != null && callSec == CALL_WAIT_S) slog('I', "进入通话模式 $callSec s，前台 $selfPkg 会自己开麦：不撤注入，最多再等 ${CALL_WAIT_SELF_S - CALL_WAIT_S} s")
+                                else if (recent && callSec == CALL_WAIT_S) slog('I', "进入通话模式 $callSec s，目标 ${(System.nanoTime() - seen) / 1_000_000_000L} s 前刚录过音（多半是提示音 / 回放）：先不撤注入，最多再等 ${CALL_WAIT_RECENT_S - CALL_WAIT_S} s")
                                 if (callSec >= need) {
                                     callCycled = true
                                     val why = "进入通话模式 $callSec s 仍没看到目标应用录音（等待上限 ${need} s，${if (!scopeAll) "手动目标" else "自动识别"}）"
@@ -4821,6 +4831,8 @@ class InjectorService : Binder {
      * （推断：AudioPolicyManager 只在注册/注销策略时重新评估已在录音的客户端路由；同源共用输入时后开的一路决定整条输入的设备）
      */
     @Volatile private var retakeCount = 0
+    /** 12-19：非通话时目标重新接管 2 次后仍在真麦，已提示过（目标重新开麦时清掉） */
+    @Volatile private var micPinnedWarned = false
     @Volatile private var retakeLastNs = 0L
     private fun routeCheck(inCall: Boolean, ownRec: android.media.AudioRecord?) {
         if (policy == null || cycling || !running) return
@@ -4885,10 +4897,20 @@ class InjectorService : Binder {
                 }
             }
         }
+        // 12-19（小米 + 蓝牙耳机 + 抖音录像：目标一直在机身麦，非通话不处理 → 整段原声）：非通话时目标（没被静音）挂在真麦上也重新接管，
+        // 每次目标开麦最多 2 次；两次后仍在真麦 → 记日志 + 状态行提示（多半是系统或目标应用自己指定了输入设备，注入策略管不到）
+        val gsl = runCatching { android.media.AudioRecordingConfiguration::class.java.getMethod("isClientSilenced") }.getOrNull()
+        val tgOnMicLive = tg.any { runCatching { it.audioDevice?.type }.getOrNull() in realMic && runCatching { gsl?.invoke(it) }.getOrNull() != true }
+        if (!inCall && tgOnMicLive && retakeCount >= 2 && !micPinnedWarned && now - retakeLastNs >= 1_500_000_000L) {
+            micPinnedWarned = true
+            slog('W', "非通话时目标 [${tgDevs()}] 重新接管 2 次后仍在真麦上：多半是系统或目标应用自己指定了输入设备（如连着蓝牙耳机时），注入接管不了 ${recDetail()}")
+            micHint = "目标应用被系统固定到机身麦，变声接管不了：可先断开蓝牙耳机，或改用进程内供音"
+        }
         if (retakeCount >= 2 || now - retakeLastNs < 1_500_000_000L) return
         val why = when {
             ownDev == sub -> "本机录音被路由进注入通道（录到的是自己的输出），本机录音源 $liveSource 已不是通话源"
             inCall && tgOnMic -> "通话中目标应用仍在真麦上（没被注入）"
+            !inCall && tgOnMicLive && !vivoDev -> "非通话时目标应用在真麦上（没被注入，第 ${retakeCount + 1} 次）"
             else -> return
         }
         retakeCount++; retakeLastNs = now
@@ -5044,6 +5066,8 @@ class InjectorService : Binder {
     // ---- round7 N11：目标没在录音时系统会暂停注入轨道的消费（现场 uid=2000 usage=15 状态=2），以前被当成「卡住」每秒重建一次
     /** 看门狗每 200 ms 更新的目标录音数（-1 = 未知） */
     @Volatile private var tgtRecNow = -1
+    /** 12-19：看门狗最近一次看到目标在录音的时刻（0 = 没看到过） */
+    @Volatile private var tgtRecSeenNs = 0L
     /** 空闲丢弃（目标没在录、注入没被取）开始时刻 / 丢掉的字节；0 = 不在空闲丢弃 */
     private var idleT0 = 0L
     private var idleDropBytes = 0L
