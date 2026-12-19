@@ -408,7 +408,9 @@ fun V2App(vm: MainViewModel) {
             }
         }
         // latency-help：「延迟太高？」自检弹窗（状态行按钮 / 反馈分流打开）
-        LatencyHelpDialog(vm, st) { goHome(); PageJump.go(1) }
+        LatencyHelpDialog(vm, st, openLink = { goHome(); PageJump.go(1) }, openMv2 = { openSub("mv2extract") })
+        // 「试试 MeanVC2」：跳到「提取音色」页后弹 MeanVC2 与 RVC 对比
+        Mv2CompareDialog()
         // dl-net-hint：下载慢 / 中断网络说明；「打开模型仓库设置」= 设置栏并展开「模型仓库」
         // round5：MeanVC2 下载失败时的「手动导入」（编码器先走许可 / 本人同意弹窗）
         // 用户 12-16 23:37：「还缺基础模型」「MeanVC2 实时套装不完整」点手动导入却没选文件 → 再弹「没有想导入的模型？」指向资源下载页
