@@ -684,7 +684,8 @@ private const val MAX_FILE = 8 * MB
 private const val MAX_TOTAL = 12 * MB
 private const val MAX_SHOTS = 3
 
-private data class Shot(val uri: Uri, val name: String, val size: Long)
+/** uri = 用户选的原图（判重用）；up = 实际上传的（压缩后的缓存文件，或原图）；size = 上传大小 */
+private data class Shot(val uri: Uri, val name: String, val size: Long, val up: Any = uri)
 
 private fun fmtSize(b: Long) = if (b >= MB) "%.1f MB".format(b / MB.toDouble()) else "${(b + 1023) / 1024} KB"
 
@@ -724,7 +725,9 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_SHOTS)) { uris ->
+    var compressing by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_SHOTS)) { uris -> if (uris.isNotEmpty()) scope.launch {
+        compressing = true
         val add = ArrayList<Shot>()
         for (u in uris) {
             if (shots.size + add.size >= MAX_SHOTS) { toast(tr("截图最多 {0} 张", MAX_SHOTS)); break }
@@ -736,17 +739,22 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
                 }
             }
             if (size < 0) size = runCatching { ctx.contentResolver.openAssetFileDescriptor(u, "r")?.use { it.length } }.getOrNull() ?: -1L
+            // 12-19（用户定）：上传前本地压缩（长边不超过 2560、JPEG 质量 92，文字保持清晰；压不小就用原图），大小限制按压缩后的算
+            val c = withContext(Dispatchers.IO) { com.taocrypt.micmask.ShotCompress.compress(ctx, u, name, size) }
+            val up: Any = c ?: u
+            val upSize = c?.length() ?: size
             when {
-                size > MAX_FILE -> toast(tr("{0} 超过 8MB，未添加", name))
-                shots.sumOf { it.size } + add.sumOf { it.size } + size.coerceAtLeast(0) > MAX_TOTAL -> toast(tr("截图合计超过 12MB，未添加 {0}", name))
-                else -> add += Shot(u, name, size.coerceAtLeast(0))
+                upSize > MAX_FILE -> toast(tr("{0} 超过 8MB，未添加", name))
+                shots.sumOf { it.size } + add.sumOf { it.size } + upSize.coerceAtLeast(0) > MAX_TOTAL -> toast(tr("截图合计超过 12MB，未添加 {0}", name))
+                else -> add += Shot(u, name, upSize.coerceAtLeast(0), up)
             }
         }
         shots = shots + add
-    }
+        compressing = false
+    } }
 
     val len = content.trim().length
-    val canSend = !busy && len in 2..2000
+    val canSend = !busy && !compressing && len in 2..2000
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
         com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         SmallTitle(tr("问题描述"))
@@ -780,7 +788,7 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
                     IconButton(onClick = { shots = shots - s }, enabled = !busy) { Icon(MiuixIcons.Close, tr("移除"), tint = Dim, modifier = Modifier.size(18.dp)) }
                 }
             }
-            if (shots.size < MAX_SHOTS) TextButton(tr("添加截图（{0}/{1}）", shots.size, MAX_SHOTS), enabled = !busy,
+            if (shots.size < MAX_SHOTS) TextButton(tr("添加截图（{0}/{1}）", shots.size, MAX_SHOTS), enabled = !busy && !compressing,
                 onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
             Text(tr("单个附件不超过 8MB，合计不超过 12MB；日志过大时自动只保留最近的部分。"), fontSize = 11.sp, color = Dim,
@@ -799,7 +807,7 @@ fun FeedbackPage(liveTier: Int, speakerMode: Boolean) {
                 busy = true
                 scope.launch {
                     val files = ArrayList<Any>()
-                    shots.forEach { files += it.uri }
+                    shots.forEach { files += it.up }
                     if (withLog) {
                         val limit = minOf(MAX_FILE, MAX_TOTAL - shots.sumOf { it.size })
                         if (limit >= (64L shl 10)) {
