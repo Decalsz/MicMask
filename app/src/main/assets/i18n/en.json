@@ -927,7 +927,6 @@
   "{0} 超过 8MB，未添加": "{0} is over 8 MB and was not added",
   "截图合计超过 12MB，未添加 {0}": "Screenshots would exceed 12 MB in total; {0} was not added",
   "问题描述": "Description",
-  "遇到了什么问题？怎么复现？（2–2000 字）": "What went wrong? How to reproduce it? (2–2000 characters)",
   "联系方式（可选，QQ / 邮箱）": "Contact (optional, QQ / email)",
   "附件": "Attachments",
   "附带日志": "Attach logs",
