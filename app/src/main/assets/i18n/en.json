@@ -1036,6 +1036,8 @@
   "不支持的版本 {0}": "Unsupported version {0}",
   "不支持的采样率 {0}": "Unsupported sample rate {0}",
   "模板缺失：{0}": "Template missing: {0}",
+  "不支持该声码器（{0}）：只能导入用 HiFi-GAN 声码器训练的 RVC 模型。Applio 训练时「声码器」请选 HiFi-GAN": "Unsupported vocoder ({0}): only RVC models trained with the HiFi-GAN vocoder can be imported. In Applio, choose HiFi-GAN as the vocoder when training",
+  "内存不足，转换失败（本机给 App 的内存上限 {0} MB）。请关掉其他应用后重试；仍不行请带日志反馈": "Out of memory, conversion failed (this phone gives the app at most {0} MB). Close other apps and try again; if it still fails, please send feedback with logs",
   "标准档": "Standard",
   "省电档": "Battery saver",
   "校准 {0}": "Calibrating {0}",
