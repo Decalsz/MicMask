@@ -1534,6 +1534,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             aiTier = prefs.getInt("ai_tier", 0), aiGate = migrateGate(),
             aiFeatTh = prefs.getInt("ai_feat_th", 3), aiSynTh = prefs.getInt("ai_syn_th", 4), showLatNum = prefs.getBoolean(KEY_SHOW_LAT_NUM, true))
         syncTune()
+        com.taocrypt.micmask.inject.MicInjector.monVol = monVolume()
     }
     /** alpha.6：默认门限 -50 → -60，上限 -40。旧默认 -50 跟着改；高于 -40 的压到 -40（只迁移一次） */
     private fun migrateGate(): Float {
@@ -3047,8 +3048,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setLiveMonitor(on: Boolean) {
         _state.value = _state.value.copy(liveMonitor = on)
         prefs.edit().putBoolean("monitor", on).apply()
+        com.taocrypt.micmask.inject.MicInjector.monVol = monVolume()
         com.taocrypt.micmask.inject.MicInjector.setMonitor(on)
-        L.i("UI 耳返 → $on")
+        L.i("UI 耳返 → $on" + if (on) " 耳返音量=${Math.round(monVolume() * 100)}%" else "")
+    }
+
+    /** 耳返音量 0..1（默认 1 = 100%）：持久化在 monitor_vol；不属于任何「恢复默认」 */
+    fun monVolume(): Float = prefs.getFloat("monitor_vol", 1f).coerceIn(0f, 1f)
+    private var monVolSentMs = 0L
+    /** 拖动中：保存并节流下发（约 100 ms 一次）；松手由 [commitMonVolume] 补发最终值 */
+    fun setMonVolume(v: Float) {
+        val x = v.coerceIn(0f, 1f)
+        prefs.edit().putFloat("monitor_vol", x).apply()
+        com.taocrypt.micmask.inject.MicInjector.monVol = x
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - monVolSentMs >= 100L) { monVolSentMs = now; com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(x) }
+    }
+    fun commitMonVolume() {
+        val x = monVolume()
+        monVolSentMs = android.os.SystemClock.elapsedRealtime()
+        com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(x)
+        L.i("UI 耳返音量=${Math.round(x * 100)}%")
     }
 
     /** 录制预览：录 [sec] 秒变声结果，录完自动在本机回放（需实时变声在运行） */

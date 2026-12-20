@@ -1616,9 +1616,20 @@ object MicInjector {
         return null
     }
 
+    /** 耳返音量 0..1（App 从 prefs monitor_vol 同步过来）；打开耳返后随即下发一次 */
+    @Volatile var monVol = 1f
+
     fun setMonitor(on: Boolean) {
         if (!liveOn) return
         runCatching { call(InjectorService.TX_LIVE_MONITOR, { it.writeInt(if (on) 1 else 0) }) { } }
+        if (on) setMonitorVolume(monVol)
+    }
+
+    /** 耳返音量：独立事务 TX_LIVE_MONVOL（float 0..1），不复用 TX_LIVE_MONITOR（避免误开 / 误关耳返）。旧注入服务不认识时忽略 */
+    fun setMonitorVolume(v: Float) {
+        monVol = v.coerceIn(0f, 1f)
+        if (!liveOn) return
+        runCatching { call(InjectorService.TX_LIVE_MONVOL, { it.writeFloat(monVol) }) { } }
     }
 
     /** 返回 [尾巴 ms, 回放时长 ms]（只有 sec=0 有意义）；旧版 shell 服务不回包时读到 0 */

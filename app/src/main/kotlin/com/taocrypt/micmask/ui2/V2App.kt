@@ -2683,6 +2683,15 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 summary = if (aecOn) tr("实验功能，已开：消除耳返/录制预览外放进麦克风的回声；通话录音源的系统回声消除确实生效时、或耳返关闭时自动旁路。消不掉 QQ 等应用外放出来的对方声音，外放请戴耳机") else tr("实验功能，默认关闭。外放耳返时可打开试试"))
             SwitchPreference(checked = st.liveMonitor, onCheckedChange = { vm.requestLiveMonitor(it) }, title = tr("实时耳返"),
                 summary = tr("变声后的声音送到耳机"))
+            // 耳返音量（0–100%，1% 一档，默认 100%）：只在耳返开着时显示；不在「恢复默认」范围里。拖动时约 100 ms 下发一次，松手补发
+            if (st.liveMonitor) {
+                var mv by remember { mutableFloatStateOf(vm.monVolume()) }
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(Modifier.padding(top = 6.dp)) { Text(tr("耳返音量"), Modifier.weight(1f), fontSize = 14.sp); Text("${(mv * 100).roundToInt()}%", fontSize = 13.sp, color = Summary) }
+                    Slider(value = mv, onValueChange = { mv = (it * 100).roundToInt() / 100f; vm.setMonVolume(mv) }, valueRange = 0f..1f,
+                        onValueChangeFinished = { vm.commitMonVolume() })
+                }
+            }
             var cr by remember { mutableStateOf(vm.callRecycle()) }
             SwitchPreference(checked = cr, onCheckedChange = { cr = it; vm.setCallRecycle(it) }, title = tr("通话接管"),
                 summary = tr("通话开始后对方无声时，自动重新接管"))

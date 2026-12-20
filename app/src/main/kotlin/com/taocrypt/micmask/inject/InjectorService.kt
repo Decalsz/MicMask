@@ -195,6 +195,8 @@ class InjectorService : Binder {
         const val TARGET_USERS_MAGIC = 0x54555331
         /** 列出各用户（主空间以外）的已装应用（round5，「指定 App」列分身）：应答 [USER_APPS_MAGIC] n(int) + n ×（userId(int) flags(int) type(String) name(String) pkgCount(int) pkgs…） */
         const val TX_USER_APPS = 33
+        /** 耳返音量（2.1.4-alpha.15）：float 0..1，只调耳返 AudioTrack 的播放音量（不改 PCM、不改 AEC 参考）；不影响耳返开关 */
+        const val TX_LIVE_MONVOL = 34
         const val USER_APPS_MAGIC = 0x55415031
         /** round10：状态行提示「这些目标没接入进程内供音」的前缀（App 侧 MicInjector 按前缀翻译） */
         const val ZYG_HINT_PREFIX = "供音未接入："
@@ -635,6 +637,11 @@ class InjectorService : Binder {
                 }
                 TX_LIVE_MONITOR -> {
                     setMonitor(data.readInt() == 1)
+                    reply?.writeNoException()
+                    return true
+                }
+                TX_LIVE_MONVOL -> {
+                    setMonVolume(data.readFloat())
                     reply?.writeNoException()
                     return true
                 }
@@ -2872,8 +2879,8 @@ class InjectorService : Binder {
         if (on) {
             if (monTrack != null) return
             // 2.1.1-alpha.7：容量 60 → 100 ms（只是上限，实际排队由 MonQueue 稳在约 40 ms），给写端抖动留余量，减少丢写
-            runCatching { newMediaTrack(100).also { it.play(); monTrack = it } }
-                .onSuccess { slog('I', "耳返已开（建议戴耳机，外放会啸叫）") }
+            runCatching { newMediaTrack(100).also { it.setVolume(monVol); it.play(); monTrack = it } }
+                .onSuccess { slog('I', "耳返已开（建议戴耳机，外放会啸叫）耳返音量=${monVolPct()}%") }
                 .onFailure { slog('E', "耳返打开失败", it) }
         } else {
             val t = monTrack ?: return
@@ -2881,6 +2888,24 @@ class InjectorService : Binder {
             runCatching { t.stop() }; runCatching { t.release() }
             slog('I', "耳返已关")
         }
+    }
+
+    /**
+     * 耳返音量 0..1（TX_LIVE_MONVOL，默认 1）。只用 AudioTrack.setVolume 调 monTrack 的播放音量：
+     * 不改写进耳返的 PCM（tap / MonitorOutput 照旧写原始样本），也不改 AEC 参考信号（参考仍是实际写进耳返的原始样本，
+     * 音量缩放相当于回声路径增益变化，由 AEC3 的回声路径估计吸收）。送进目标应用的变声输出不受影响。
+     */
+    @Volatile private var monVol = 1f
+    private var monVolLogMs = 0L
+    private fun monVolPct() = Math.round(monVol * 100)
+    private fun setMonVolume(v: Float) {
+        val x = if (v.isNaN()) 1f else v.coerceIn(0f, 1f)
+        val changed = x != monVol
+        monVol = x
+        monTrack?.let { t -> runCatching { t.setVolume(x) }.onFailure { slog('W', "耳返音量设置失败", it) } }
+        // 拖动时 App 约 100 ms 发一次：日志最多每秒一行（App 松手时另记「UI 耳返音量=」最终值）
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (changed && now - monVolLogMs >= 1000L) { monVolLogMs = now; slog('I', "耳返音量=${monVolPct()}%${if (monTrack == null) "（耳返未开，开耳返时生效）" else ""}") }
     }
 
     private val monBuf = ShortArray(SR / 100)
