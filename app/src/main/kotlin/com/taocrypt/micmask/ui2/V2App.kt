@@ -3455,7 +3455,9 @@ private fun BweSettings(vm: MainViewModel) {
     }
     if (size > 0 && stage == null) {
         var del by remember { mutableStateOf(false) }
-        ArrowPreference(title = tr("删除高频补全模型"), summary = tr("已下载 {0}，删除后高频补全自动关闭", com.taocrypt.micmask.SizeFmt.of(size)), onClick = { del = true })
+        // 与「删除 FCPE 模型」同样式：一行主色小字链接；删除前仍弹确认框（删后要重新下载）
+        Text(tr("删除高频补全模型"), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable { del = true }.padding(vertical = 4.dp),
+            fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
         if (del) WindowDialog(show = true, title = tr("删除高频补全模型"), onDismissRequest = { del = false }) {
             Text(tr("删除已下载的 LavaSR / NovaSR 模型并关闭高频补全，之后再打开需要重新下载。确定删除？"), fontSize = 14.sp)
             Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

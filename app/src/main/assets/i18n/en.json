@@ -2312,7 +2312,6 @@
   "实时和整段处理都用 int8：最省电，高频细节差一些": "int8 for both live and whole-clip processing: lowest power use, less high-frequency detail",
   "实时变声用 int8（省电），录播转换和试听用 fp16（音质更好）": "int8 for live voice changing (saves power), fp16 for recording conversion and previews (better quality)",
   "删除高频补全模型": "Delete high-frequency restoration models",
-  "已下载 {0}，删除后高频补全自动关闭": "{0} downloaded; high-frequency restoration turns off after deleting",
   "删除已下载的 LavaSR / NovaSR 模型并关闭高频补全，之后再打开需要重新下载。确定删除？": "Delete the downloaded LavaSR / NovaSR models and turn off high-frequency restoration? Turning it on again will need a new download.",
   "所需模型已下载，不用再下载。": "The required models are already downloaded; nothing to download.",
   "正在从模型仓库读取下载大小…": "Reading the download size from the model repository…",
