@@ -3518,6 +3518,8 @@ class InjectorService : Binder {
                 return true
             }
             var zeroFrames = 0
+            // fb1840：全 0 期间每满 1 s 查一次系统静音 / 目标在录（[MicZeroHint]）；zeroTgtSec = 其中目标一直在录的连续秒数
+            var zeroTgtSec = 0; var zeroHinted = false; var zeroQuietLogs = 0
             // round11 P0：蓝牙耳机麦全 0 判定（0 = 观察中，1 = 已重建一次，2 = 结束：有声 / 已回退）
             var btStage = 0; var btWin = 0; var btNz = 0; var btPrevSrc = -1
             // alpha.6：录到的一直是平的数字静音（vivo V2148A 2.0.0：shell 录音源 7 连续十几分钟恒为 -87 dB，说话也不变）→ 依次换录音源。
@@ -3916,9 +3918,27 @@ class InjectorService : Binder {
                         }
                     }
                 } else { btWin = 0; btNz = 0 }
-                if (allZero && btChk) zeroFrames = 0
-                else if (allZero) { if (++zeroFrames == 300) { micHint = "采集到的是纯静音（麦克风可能被系统静音或被占用）"; slog('W', micHint) } }
-                else { if (zeroFrames >= 300 || micHint.startsWith("没有收到")) micHint = ""; zeroFrames = 0 }
+                if (allZero && btChk) { zeroFrames = 0; zeroTgtSec = 0; zeroHinted = false }
+                else if (allZero) {
+                    // fb1840：以前连续 3 s 全 0 就提示「…可能被系统静音或被占用」。vivo 平板挂了系统降噪 / 回声消除，说话停顿时也稳定出全 0，
+                    // 系统并没报静音（日志「本机静音=false 目标静音=false」）→ 误报。现在只在系统报了静音、或目标在录且全 0 ≥ 8 s 时提示
+                    if (++zeroFrames % 100 == 0 && !zeroHinted) {
+                        val oSil = ownSilenced(rec) == true
+                        val tSil = targetSilenced()
+                        val tRec = appRecording()
+                        zeroTgtSec = if (tRec) zeroTgtSec + 1 else 0
+                        val zw = MicZeroHint.decide(zeroFrames * 10L, oSil, tSil, zeroTgtSec * 1000L)
+                        if (zw != MicZeroHint.Why.NONE) {
+                            zeroHinted = true
+                            micHint = MicZeroHint.text(zw)
+                            slog('W', "$micHint（本机连续 ${zeroFrames / 100} s 全 0，原因=${if (zw == MicZeroHint.Why.SYS_SILENCED) "系统报静音" else "目标在录 ${zeroTgtSec} s 仍全 0"}；本机静音=$oSil 目标静音=$tSil 目标在录=$tRec 录音源 $liveSource）")
+                        } else if (zeroFrames == 300 && zeroQuietLogs < 3) {
+                            zeroQuietLogs++
+                            slog('I', "本机连续 3 s 全 0，系统没报静音（本机静音=$oSil 目标静音=$tSil 目标在录=$tRec 录音源 $liveSource）：不提示（说话停顿时系统降噪 / 回声消除常输出全 0；目标在录且全 0 满 ${MicZeroHint.TGT_ZERO_MS / 1000} s 才提示，本次变声只记前 3 次）")
+                        }
+                    }
+                }
+                else { if (zeroFrames >= 300 || micHint.startsWith("没有收到")) micHint = ""; zeroFrames = 0; zeroTgtSec = 0; zeroHinted = false }
                 if (rec == null) { stuckT = System.nanoTime(); stuckSec = 0 }
                 if (System.nanoTime() - stuckT >= 1_000_000_000L) {
                     stuckT = System.nanoTime()
@@ -4191,11 +4211,13 @@ class InjectorService : Binder {
                             val v7 = liveSource == android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION
                             // 源 7 只在「目标被静音」或「已走过换源 / 退回」之后才算（正常时用户停顿 5 s 也会全 0，不能因此换掉回声消除）
                             if (secPk <= -100f && (!v7 || (!inCall && (ts || tsOrig >= 0)))) ownDeadSec++ else ownDeadSec = 0
-                            if (ownDeadSec >= (if (v7) 5 else 2) && ownDeadSwitches < 3) {
+                            // fb1840：系统没报目标静音时，停顿也会全 0（vivo 平板系统降噪），要连续 8 s 才换；目标被系统静音时照旧 5 / 2 s
+                            val ownNeed = MicZeroHint.ownDeadNeedSec(v7, ts)
+                            if (ownDeadSec >= ownNeed && ownDeadSwitches < 3) {
                                 ownDeadSec = 0; ownDeadSwitches++
                                 // round8 P1-a（vivo）：源 7 纯静音不换 src 1（和目标共用输入），换 9 / 6；源 9 纯静音换 6
                                 val next = if (vivoDev) (if (v7) avoidSrc() else if (liveSource == 9) 6 else 9) else if (v7 || liveSource == 9) 1 else 9
-                                slog('W', "换源[本机纯静音]：录音源 $liveSource 目标在录时连续 ${if (v7) 5 else 2} s 只有 ${"%.0f".format(secPk)}dB，改用录音源 $next 重建（第 $ownDeadSwitches 次）；${swCtx(rec)}")
+                                slog('W', "换源[本机纯静音]：录音源 $liveSource 目标在录时连续 $ownNeed s 只有 ${"%.0f".format(secPk)}dB（${if (ts) "目标被系统静音" else "系统没报静音，按 ${ownNeed} s 判"}），改用录音源 $next 重建（第 $ownDeadSwitches 次）；${swCtx(rec)}")
                                 micHint = "麦克风只录到静音，正在换录音方式"
                                 if (v7) avoidVoip = true
                                 liveSource = next
