@@ -2648,6 +2648,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         setAiPin(true); setAiMic(0); setIndexCap(IndexConvert.CAP_DEFAULT)
         prefs.edit().putBoolean("ai_dn_in", false).putBoolean("ai_dn_out", false).apply()
         com.taocrypt.micmask.inject.MicInjector.tuneDnIn = false; com.taocrypt.micmask.inject.MicInjector.tuneDnOut = false
+        // 高频补全（实验功能里，MeanVC2）：关、引擎与精度回到「自动」；已下载的模型保留。开关 / 引擎经 bwePush 即时下发，精度下次开始变声生效
+        BweSr.setOn(ctx, false); BweSr.setEngine(ctx, BweSr.Engine.AUTO); BweSr.setPrec(ctx, BweSr.Prec.AUTO); bweGen.intValue++; bwePush()
         // 当前音色的音色参数（纯逻辑见 VoiceCfg.resetStore）
         val voice = ModelStore.currentVoice(ctx)
         // 总开关关着：只恢复全局这一套音色参数，每音色配置不读不写（不清除、不存回）
