@@ -36,6 +36,20 @@ class MicZeroHintTest {
         }
         assertEquals("", MicZeroHint.text(Why.NONE))
         assertFalse(MicZeroHint.isZeroHint("麦克风只录到静音，正在换录音方式"))
+        assertFalse(MicZeroHint.noWarn("麦克风只录到静音，正在换录音方式"))
+    }
+
+    @Test fun mutedHintPlain() {
+        val t = MicZeroHint.TEXT_MUTED
+        assertEquals("麦克风被系统静音", t)
+        assertFalse(t.contains("占用"))
+        assertFalse(t.contains("（"))
+        assertFalse(t.contains("⚠"))
+        assertTrue(MicZeroHint.noWarn(t))
+        assertFalse(MicZeroHint.isZeroHint(t))
+        for (z in listOf(MicZeroHint.TEXT_SYS, MicZeroHint.TEXT_TGT)) assertTrue(MicZeroHint.noWarn(z))
+        // 其余 startsWith("麦克风被系统静音") 的判断仍然认得新文案
+        assertTrue(t.startsWith("麦克风被系统静音"))
     }
 
     @Test fun ownDeadSwitchTightened() {

@@ -991,7 +991,7 @@
   "没有收到麦克风数据，正在重建录音": "No microphone data, rebuilding the recorder",
   "麦克风被系统静音，采集到的是纯静音": "The mic is muted by the system; only pure silence is captured",
   "目标应用在录音，但采集到的一直是纯静音": "The target app is recording, but only pure silence has been captured",
-  "麦克风被系统静音（其他应用可能占用了录音）": "Mic muted by the system (another app may be recording)",
+  "麦克风被系统静音": "The mic is muted by the system",
   "通话占用了降噪录音，已自动改用原始麦克风": "A call app took over the noise-reduction mic; switched to the raw mic automatically",
   "注入 → 自动识别": "Inject → Auto-detect",
   "自动识别录音应用 · {0}": "Auto-detect recording apps · {0}",

@@ -18,6 +18,8 @@ object MicZeroHint {
     /** shell 侧 micHint 原文（App 侧 tr() 翻译，不带 ⚠ 等符号） */
     const val TEXT_SYS = "麦克风被系统静音，采集到的是纯静音"
     const val TEXT_TGT = "目标应用在录音，但采集到的一直是纯静音"
+    /** 本机录音被系统静音（以前是「麦克风被系统静音（其他应用可能占用了录音）」，去掉括号里的「占用」猜测，App 侧也不加 ⚠） */
+    const val TEXT_MUTED = "麦克风被系统静音"
 
     enum class Why { NONE, SYS_SILENCED, TGT_REC_LONG }
 
@@ -39,6 +41,9 @@ object MicZeroHint {
 
     /** 这条提示是不是本规则出的（App 侧显示时不加 ⚠） */
     fun isZeroHint(s: String): Boolean = s == TEXT_SYS || s == TEXT_TGT
+
+    /** App 状态行显示这条 micHint 时不加 ⚠：纯静音两条 + 被系统静音 */
+    fun noWarn(s: String): Boolean = isZeroHint(s) || s == TEXT_MUTED
 
     /**
      * 「换源[本机纯静音]」要连续多少秒（每秒峰值 ≤ -100 dB、目标在录、本机没被静音）。

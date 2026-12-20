@@ -4275,7 +4275,7 @@ class InjectorService : Binder {
                         }
                         if (sil) {
                             silSec++
-                            if (!micHint.startsWith("麦克风被系统静音")) { micHint = "麦克风被系统静音（其他应用可能占用了录音）"; slog('W', micHint) }
+                            if (!micHint.startsWith("麦克风被系统静音")) { micHint = MicZeroHint.TEXT_MUTED; slog('W', micHint) }
                             // 2.1.4-alpha.2 A1：目标刚开麦（2 s 内）本机就被静音 → 按「已静音 2 s」走下面同一套分支（顺序不变），省掉约 1–2 s 开头空白
                             if (fastAge >= 0 && silSec < 2) {
                                 silSec = 2
