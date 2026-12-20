@@ -1336,10 +1336,13 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         SwitchPreference(checked = pl, onCheckedChange = { pl = it; vm.setAiPhaseLock(it) }, title = tr("相位锁定"),
             summary = tr("让每段合成的声音首尾相位接上，减轻块与块之间的轻微「嗒嗒」声。实验功能，切换会重新加载模型"))
         }
+        // 高频补全（开关 / 引擎 / LavaSR 精度 / 删除模型）：2026-12-20 从「设置 › 高级」搬来，收进实验功能，排在「首句缓冲保护」之上（用户 10:26 要求）；
+        // 只在当前音色是声纹音色（MeanVC2，mv2 = vm.liveVoiceMv2()，随 st.liveVoice 变化重算）时显示。只隐藏界面，不改已存设置、不改运行时（高频补全只在 MeanVC2 链路里用）
+        if (mv2) BweSettings(vm)
         // 首句缓冲保护（PR #9，实验，默认关；2.1.4-alpha.5 草稿起排在 NEON 合并计算之前）：只在骁龙显示，非骁龙 shell 也不启用
         if (com.taocrypt.micmask.CpuPin.qualcomm) {
             var fsg by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiFirstSpeechGuard()) }
-            SwitchPreference(checked = fsg, onCheckedChange = { fsg = it; vm.setAiFirstSpeechGuard(it) }, title = tr("首句缓冲保护（实验）"),
+            SwitchPreference(checked = fsg, onCheckedChange = { fsg = it; vm.setAiFirstSpeechGuard(it) }, title = tr("首句缓冲保护"),
                 summary = tr("静音后开口的第一句被吞时可以试试：静音时多留一点输出缓冲给第一句。会让开口延迟略增加，最多约一个块长。默认关，即时生效"))
         }
         if (!mv2) {
@@ -1356,7 +1359,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
                 vm.setAiFusedNeon(it)
                 if (neonOk && neonSelected) vm.commitAiTune()
             },
-            title = tr("NEON 合并计算（实验）"),
+            title = tr("NEON 合并计算"),
             summary = tr("实验功能，默认关，一般不需要打开。把合成声音的几步计算合成一步，可能少卡一点、延迟低一点。") + " " + status)
         // alpha.31：只有走 PR #3 调度时测速配置才会被用到（27 版调度不读它），所以 27 版路径下不显示
         if (!com.taocrypt.micmask.CpuPin.mediaTek && vm.aiSchedPr3()) {
@@ -1371,9 +1374,6 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
             }
         }
         }
-        // 高频补全（开关 / 引擎 / LavaSR 精度 / 删除模型）：2026-12-20 从「设置 › 高级」搬来，同日去掉单独分组标题、收进实验功能末尾；
-        // 只在当前音色是声纹音色（MeanVC2，mv2 = vm.liveVoiceMv2()，随 st.liveVoice 变化重算）时显示。只隐藏界面，不改已存设置、不改运行时（高频补全只在 MeanVC2 链路里用）
-        if (mv2) BweSettings(vm)
     }
 
     // 音色独立配置总开关（2.1.4-alpha.5 草稿，默认关）：放在「恢复默认」上方，恢复默认的范围随它变
