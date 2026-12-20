@@ -81,7 +81,14 @@ jobs:
             printf 'storeFile=%s\nstorePassword=android\nkeyAlias=dev\nkeyPassword=android\n' "$K/release.p12" > "$K/signing.properties"
           fi
           echo "SIGNING_PROPS=$K/signing.properties" >> "$GITHUB_ENV"
-
+      - name: Fetch Signalsmith DSP headers
+        shell: bash
+        run: |
+          TP="app/src/main/cpp/formant/third_party"
+          rm -rf "$TP"
+          mkdir -p "$TP"
+          git clone --depth 1 https://github.com/Signalsmith-Audio/signalsmith-stretch.git "$TP/signalsmith-stretch"
+          git clone --depth 1 https://github.com/Signalsmith-Audio/linear.git "$TP/signalsmith-linear"
       - name: Build APK
         # Beacon 后台密钥（client_key 是公开的只读/上报密钥）；fork 没有 Secrets 时为空，App 内 Beacon 自动关闭
         env:
