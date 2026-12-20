@@ -1148,18 +1148,18 @@ private fun AiPostFxBody(vm: MainViewModel, st: UiState) {
 @Composable
 private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     var open by rememberSaveable { mutableStateOf(false) }
+    // feat/meanvc2 P3：当前是声纹音色（MeanVC2）时隐藏只对 RVC 有效的项；「已自定义」也只看当前音色类型下显示的项
+    val mv2 = remember(st.liveVoice, st.liveVoices) { vm.liveVoiceMv2() }
     Row(Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(tr("高级"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        val custom = st.aiTier != 0 || st.aiGate != com.taocrypt.micmask.LiveRvc.GATE_DB || st.aiFeatTh != 3 || st.aiSynTh != 4 || vm.aiVocoder() != 0 || vm.aiHubNpu() || vm.indexCap() != com.taocrypt.micmask.IndexConvert.CAP_DEFAULT ||
-            vm.aiSchedCustom()
+        val custom = st.aiGate != com.taocrypt.micmask.LiveRvc.GATE_DB || (!mv2 && (st.aiTier != 0 || st.aiFeatTh != 3 || st.aiSynTh != 4 || vm.aiVocoder() != 0 || vm.aiHubNpu() ||
+            vm.indexCap() != com.taocrypt.micmask.IndexConvert.CAP_DEFAULT || vm.aiSchedCustom()))
         if (!open && custom) Text(tr("已自定义  "), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
         Text(if (open) tr("收起") else tr("展开"), fontSize = 13.sp, color = Summary)
         FoldArrow(open, Summary, Modifier.padding(start = 2.dp), size = 18.dp)
     }
     FoldContent(open) {
-    // feat/meanvc2 P3：当前是声纹音色（MeanVC2）时隐藏只对 RVC 有效的项
-    val mv2 = remember(st.liveVoice, st.liveVoices) { vm.liveVoiceMv2() }
     // ① 性能与延迟：档位最常用，线程次之，核心分配 / ADPF 少动
     AdvGroupTitle(tr("性能与延迟"), tr("断音、卡顿或想再快一点时先调这里"))
     if (mv2) {
@@ -1302,8 +1302,11 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
 
     // ④ 实验功能：默认收起（展开状态按 rememberSaveable 保留，不新增设置键）
     var expOpen by rememberSaveable { mutableStateOf(false) }
-    val expCustom = remember(vm.aiResetGen.intValue, expOpen) {
-        vm.aiRms() > 0.01f || kotlin.math.abs(vm.aiFormant()) >= 0.05f || vm.aiFormantAlgo() != 0 || vm.aiPhaseLock() || vm.aiFusedNeon() || vm.aiSchedCustom() ||
+    val bweGenV = vm.bweGen.intValue
+    val expCustom = remember(vm.aiResetGen.intValue, expOpen, bweGenV, mv2) {
+        // 只看当前音色类型下显示的项：声纹音色不显示共振峰、相位锁定、NEON 合并、调度诊断，这些改过也不算
+        (mv2 && vm.bweOn()) || vm.aiRms() > 0.01f ||
+            (!mv2 && (kotlin.math.abs(vm.aiFormant()) >= 0.05f || vm.aiFormantAlgo() != 0 || vm.aiPhaseLock() || vm.aiFusedNeon() || vm.aiSchedCustom())) ||
             (com.taocrypt.micmask.CpuPin.qualcomm && vm.aiFirstSpeechGuard())
     }
     AdvFoldTitle(tr("实验功能"), tr("效果和稳定性还在验证，一般不需要动；调度诊断几项骁龙和天玑的默认不同"), expOpen, expCustom) { expOpen = !expOpen }
@@ -1333,6 +1336,9 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         SwitchPreference(checked = pl, onCheckedChange = { pl = it; vm.setAiPhaseLock(it) }, title = tr("相位锁定"),
             summary = tr("让每段合成的声音首尾相位接上，减轻块与块之间的轻微「嗒嗒」声。实验功能，切换会重新加载模型"))
         }
+        // 高频补全（开关 / 引擎 / LavaSR 精度 / 删除模型）：2026-12-20 从「设置 › 高级」搬来，收进实验功能，排在「首句缓冲保护」之上（用户 10:26 要求）；
+        // 只在当前音色是声纹音色（MeanVC2，mv2 = vm.liveVoiceMv2()，随 st.liveVoice 变化重算）时显示。只隐藏界面，不改已存设置、不改运行时（高频补全只在 MeanVC2 链路里用）
+        if (mv2) BweSettings(vm)
         // 首句缓冲保护（PR #9，实验，默认关；2.1.4-alpha.5 草稿起排在 NEON 合并计算之前）：只在骁龙显示，非骁龙 shell 也不启用
         if (com.taocrypt.micmask.CpuPin.qualcomm) {
             var fsg by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiFirstSpeechGuard()) }
@@ -1382,6 +1388,28 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     }
 }
 
+/**
+ * 「恢复默认」确认框里列出的已自定义项：与「高级」「实验功能」标题旁「已自定义」用同一套判断，
+ * 只列当前音色类型下显示的项（声纹音色 / MeanVC2 不列 RVC 专用项）。名称用界面上的标题原文
+ */
+private fun aiCustomNames(vm: MainViewModel, st: UiState, mv2: Boolean): List<String> = buildList {
+    if (!mv2 && st.aiTier != 0) add(tr("档位"))
+    if (st.aiGate != com.taocrypt.micmask.LiveRvc.GATE_DB) add(tr("静音门限"))
+    if (!mv2 && st.aiFeatTh != 3) add(tr("特征线程"))
+    if (!mv2 && st.aiSynTh != 4) add(tr("合成线程"))
+    if (!mv2 && vm.aiVocoder() != 0) add(tr("声码器"))
+    if (!mv2 && vm.aiHubNpu()) add(tr("HuBERT / 音高用 NPU"))
+    if (!mv2 && vm.indexCap() != com.taocrypt.micmask.IndexConvert.CAP_DEFAULT) add(tr("检索条数上限（导入时）"))
+    if (!mv2 && vm.aiSchedCustom()) add(tr("调度诊断"))
+    if (vm.aiRms() > 0.01f) add(tr("响度跟随"))
+    if (!mv2 && kotlin.math.abs(vm.aiFormant()) >= 0.05f) add(tr("共振峰"))
+    if (!mv2 && vm.aiFormantAlgo() != 0) add(tr("共振峰算法"))
+    if (!mv2 && vm.aiPhaseLock()) add(tr("相位锁定"))
+    if (mv2 && vm.bweOn()) add(tr("高频补全"))
+    if (com.taocrypt.micmask.CpuPin.qualcomm && vm.aiFirstSpeechGuard()) add(tr("首句缓冲保护"))
+    if (!mv2 && vm.aiFusedNeon()) add(tr("NEON 合并计算"))
+}
+
 /** 高级页「恢复默认」确认框：全局项照旧恢复；当前音色的音色参数回出厂值（音高、增益不动），其他音色不动；可勾选同时清除所有音色的单独配置 */
 @Composable
 private fun ResetAiDialog(vm: MainViewModel, st: UiState, onDismiss: () -> Unit) {
@@ -1391,6 +1419,10 @@ private fun ResetAiDialog(vm: MainViewModel, st: UiState, onDismiss: () -> Unit)
             else tr("高级参数恢复默认；共振峰、检索、保护、响度、相位锁定、音高算法回到默认值（所有音色共用），音高和增益不变。"),
         onDismissRequest = onDismiss) {
         Column {
+            // 列出当前已自定义的具体项（与「已自定义」标记同一套判断，只看当前音色类型下显示的项）
+            val names = remember(vm.aiResetGen.intValue, vm.bweGen.intValue, st.liveVoice) { aiCustomNames(vm, st, vm.liveVoiceMv2()) }
+            Text(if (names.isEmpty()) tr("目前没有改过的高级参数。") else tr("已自定义：{0}", names.joinToString("、")),
+                fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
             // 总开关关着：不动每音色配置，不给「清除全部」
             if (st.voiceCfgOn) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { clearAll = !clearAll }.padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1515,9 +1547,19 @@ private fun F0Algo(vm: MainViewModel) {
         fcpe -> tr("FCPE：提取音高更快（约为 RMVPE 的 1/4）、模型小，冷启动更快；和 RMVPE 有少量音高差别，个别音色可能听起来略不同，不满意就切回 RMVPE。变声中切换即时生效")
         else -> tr("RMVPE：默认，最稳，与大多数 RVC 音色训练时用的一致")
     }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+    // 删除前二次确认（12-20 用户要求，与「删除高频补全模型」一致）
+    var delAsk by remember { mutableStateOf(false) }
     if (have && !busy) Text(tr("删除 FCPE 模型"), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable {
-        vm.fcpeDelete(); have = false; fcpe = false
+        delAsk = true
     }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+    if (delAsk) top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("删除 FCPE 模型"), onDismissRequest = { delAsk = false }) {
+        Text(tr("删除已下载的 FCPE 音高模型，音高算法改回 RMVPE，之后再选 FCPE 需要重新下载。确定删除？"), fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            top.yukonga.miuix.kmp.basic.TextButton(tr("取消"), onClick = { delAsk = false }, modifier = Modifier.weight(1f))
+            top.yukonga.miuix.kmp.basic.TextButton(tr("删除"), onClick = { delAsk = false; vm.fcpeDelete(); have = false; fcpe = false }, modifier = Modifier.weight(1f),
+                colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
+        }
+    }
     if (ask) {
         top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("下载 FCPE 音高模型"), onDismissRequest = { ask = false }) {
             Text(tr("FCPE 需要从已添加的模型仓库额外下载约 15 MB 的模型（MIT 许可，来自 CNChTu/FCPE，由 MicMask 转成 ONNX 并量化），下载后校验完整性，只存在本机。"), fontSize = 14.sp)
@@ -1548,6 +1590,8 @@ private fun NpuPack(vm: MainViewModel, arch: String, have: Boolean, setHave: (Bo
     val prog by vm.npuProgress.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
+    // 删除前二次确认（12-20 用户要求）
+    var delAsk by remember { mutableStateOf(false) }
     val mb = remember(arch) { QnnPack.downloadBytes(arch) shr 20 }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -1563,10 +1607,18 @@ private fun NpuPack(vm: MainViewModel, arch: String, have: Boolean, setHave: (Bo
         Text(label, Modifier.clip(RoundedCornerShape(8.dp)).clickable {
             when {
                 busy -> vm.npuCancel()
-                have -> { vm.npuDelete(); setHave(false) }
+                have -> delAsk = true
                 else -> ask = true
             }
         }.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
+    }
+    if (delAsk) top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("删除 NPU 组件"), onDismissRequest = { delAsk = false }) {
+        Text(tr("删除已下载的 NPU 组件（高通 QNN 运行库），NPU 加速随之停用，之后再用需要重新下载。确定删除？"), fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            top.yukonga.miuix.kmp.basic.TextButton(tr("取消"), onClick = { delAsk = false }, modifier = Modifier.weight(1f))
+            top.yukonga.miuix.kmp.basic.TextButton(tr("删除"), onClick = { delAsk = false; vm.npuDelete(); setHave(false) }, modifier = Modifier.weight(1f),
+                colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
+        }
     }
     if (ask) {
         top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("下载 NPU 组件"), onDismissRequest = { ask = false }) {
@@ -3412,5 +3464,87 @@ internal fun MagiskAlphaWarning(modifier: Modifier = Modifier) {
         Text(tr("⚠ 高风险：可能卡开机"), fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, color = red)
         Text(tr("检测到这台手机是安卓 13 以下，并且在用 Magisk Alpha。近期刷入 MicMask 模块后卡开机、卡 fastboot 的反馈基本都是这个组合。\n\n建议先换用官方 Magisk 或 KernelSU 再刷；一定要刷的话，请先备份数据，并确认会用救砖方法（开机看到厂商 logo 时一直按住「音量下」进管理器安全模式，再在管理器里删除 MicMask 模块）。"),
             fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    }
+}
+
+
+/**
+ * 变声页 AI「高级 → 实验功能」末尾的「高频补全」（只在当前音色是 MeanVC2 时显示；2026-12-20 前在设置「高级」分组）：MeanVC2 高频补全（默认关）。
+ * 开关和引擎变声中即时生效（经 TX_LIVE_TUNE 下发，下一块切换）；LavaSR 精度要换模型文件，下次开始变声生效。需要首次下载模型时（打开开关或换引擎 / 精度缺模型）弹窗写明要下载的大小（仓库清单实际值，取不到写估计值）与 Apache-2.0 署名。
+ * 引擎：自动 / LavaSR / NovaSR；LavaSR 精度：自动（实时 int8、离线 fp16）/ fp16 / int8。
+ */
+@Composable
+private fun BweSettings(vm: MainViewModel) {
+    val gen = vm.bweGen.intValue
+    val on = remember(gen) { vm.bweOn() }
+    val eng = remember(gen) { vm.bweEngine() }
+    val prec = remember(gen) { vm.bwePrec() }
+    val stage by vm.bweStage.collectAsStateWithLifecycle()
+    val ask by vm.bweAsk.collectAsStateWithLifecycle()
+    val size = remember(gen, stage) { vm.bweModelBytes() }
+    SwitchPreference(checked = on, onCheckedChange = { vm.setBweOn(it) }, title = tr("高频补全"),
+        summary = tr("只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关；变声中打开、关闭或换引擎即时生效",
+            com.taocrypt.micmask.BweSr.rtDelayMs(com.taocrypt.micmask.BweSr.Engine.entries.getOrElse(eng) { com.taocrypt.micmask.BweSr.Engine.AUTO }, com.taocrypt.micmask.BweSr.Prec.entries.getOrElse(prec) { com.taocrypt.micmask.BweSr.Prec.AUTO })))
+    if (on) {
+        // 引擎 / 精度用与「高级」其它选项一致的按钮组（SchedChips），不用下拉菜单；文案不变
+        Text(tr("引擎"), Modifier.padding(top = 10.dp), fontSize = 14.sp)
+        SchedChips(listOf(0 to tr("自动"), 1 to "LavaSR", 2 to "NovaSR"), eng) { if (it != eng) vm.setBweEngine(it) }
+        Text(when (eng) {
+                1 -> tr("只用 LavaSR，手机跟不上时改为普通重采样")
+                2 -> tr("只用 NovaSR：模型很小、更省电，高频效果弱一些")
+                else -> tr("优先 LavaSR，手机跟不上时依次换成 NovaSR、普通重采样")
+            }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+        if (eng != 2) {
+            Text(tr("LavaSR 精度"), Modifier.padding(top = 10.dp), fontSize = 14.sp)
+            SchedChips(listOf(0 to tr("自动"), 1 to "fp16", 2 to "int8"), prec) { if (it != prec) vm.setBwePrec(it) }
+            Text(when (prec) {
+                    1 -> tr("实时和整段处理都用 fp16：音质更好，实时更耗电")
+                    2 -> tr("实时和整段处理都用 int8：最省电，高频细节差一些")
+                    else -> tr("实时变声用 int8（省电），录播转换和试听用 fp16（音质更好）")
+                }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+            Text(tr("变声中修改精度，下次开始变声生效"), Modifier.padding(top = 2.dp, bottom = 6.dp), fontSize = 12.sp, color = Summary)
+        }
+    }
+    stage?.let { st ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(st, Modifier.weight(1f), fontSize = 14.sp, color = Summary)
+            Text(tr("取消"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.bweCancelDownload() }.padding(4.dp), fontSize = 14.sp,
+                color = MiuixTheme.colorScheme.primary)
+        }
+    }
+    if (size > 0 && stage == null) {
+        var del by remember { mutableStateOf(false) }
+        // 与「删除 FCPE 模型」同样式：一行主色小字链接；删除前仍弹确认框（删后要重新下载）
+        Text(tr("删除高频补全模型"), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable { del = true }.padding(vertical = 4.dp),
+            fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+        if (del) WindowDialog(show = true, title = tr("删除高频补全模型"), onDismissRequest = { del = false }) {
+            Text(tr("删除已下载的 LavaSR / NovaSR 模型并关闭高频补全，之后再打开需要重新下载。确定删除？"), fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(tr("取消"), onClick = { del = false }, modifier = Modifier.weight(1f))
+                TextButton(tr("删除"), onClick = { del = false; vm.bweDelete() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
+    }
+    ask?.let { a ->
+        WindowDialog(show = true, title = tr("高频补全"), onDismissRequest = { vm.bweAskDismiss() }) {
+            val sizeText = when {
+                a.sets.isEmpty() -> tr("所需模型已下载，不用再下载。")
+                a.bytes == null -> tr("正在从模型仓库读取下载大小…")
+                a.estimated -> tr("需要从模型仓库下载约 {0}（暂时读不到仓库清单，按估计值）。", com.taocrypt.micmask.SizeFmt.of(a.bytes ?: 0L))
+                else -> tr("需要从模型仓库下载 {0}。", com.taocrypt.micmask.SizeFmt.of(a.bytes ?: 0L))
+            }
+            Text(sizeText, fontSize = 14.sp)
+            if (a.sets.isNotEmpty()) Text(tr("包含：{0}", a.sets.joinToString("、") { s -> when (s) {
+                com.taocrypt.micmask.BweSr.SET_FP16 -> tr("LavaSR fp16（整段处理）"); com.taocrypt.micmask.BweSr.SET_INT8 -> tr("LavaSR int8（实时）"); else -> "NovaSR" } }),
+                fontSize = 14.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+            Text(tr("模型署名与许可：LavaSR 和 NovaSR 均由 Yatharth Sharma 开发，以 Apache License 2.0 发布；MicMask 使用的是转换为 ONNX 的版本（含 fp16 / int8 派生版本）。详见「关于 MicMask」里的第三方声明。"),
+                fontSize = 14.sp, color = Summary, modifier = Modifier.padding(top = 8.dp))
+            Text(tr("实时变声开着高频补全时，延迟多约 {0} ms，耗电和发热也会增加。", com.taocrypt.micmask.BweSr.RT_DELAY_MS), fontSize = 14.sp, color = Summary, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(tr("取消"), onClick = { vm.bweAskDismiss() }, modifier = Modifier.weight(1f))
+                TextButton(if (a.sets.isEmpty()) tr("打开") else tr("下载"), onClick = { vm.bweAskConfirm() }, enabled = a.sets.isEmpty() || a.bytes != null,
+                    modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
     }
 }
