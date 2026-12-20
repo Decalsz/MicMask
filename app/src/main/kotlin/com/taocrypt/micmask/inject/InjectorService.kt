@@ -3530,6 +3530,8 @@ class InjectorService : Binder {
             var silChkT = System.nanoTime(); var silSec = 0
             var diagSec = 0
             var callSec = 0; var callCycled = false; var callOffSec = 0; var lastMode = -99
+            // fb1840：本段通话模式里看到过「目标 10 s 内录过音」就一直算（以前每秒重算，等待中途过了 10 s 会掉回 5 / 2 s）
+            var callRecent = false
             // 0 DEFAULT、1 MIC、5 CAMCORDER、6 VOICE_RECOGNITION、9 UNPROCESSED、10 VOICE_PERFORMANCE
             val silOrder = intArrayOf(1, 6, 5, 9, 10, 0); var silTry = 0; val silTried = LinkedHashSet<Int>(); var silGood = true
             // ---- alpha.18：目标被系统静音时按方案换源（取代「改无障碍源 6、电平低就退回源 7」）
@@ -3973,8 +3975,8 @@ class InjectorService : Binder {
                         else if (lastMode == android.media.AudioManager.MODE_IN_CALL && micHint == "运营商电话不支持变声") micHint = ""
                         lastMode = mode
                     }
-                    if (carrier) { callSec = 0; callOffSec = 0 }
-                    else if (!inCall) { callSec = 0; if (++callOffSec >= 3) callCycled = false }
+                    if (carrier) { callSec = 0; callOffSec = 0; callRecent = false }
+                    else if (!inCall) { callSec = 0; callRecent = false; if (++callOffSec >= 3) callCycled = false }
                     else {
                         callOffSec = 0
                         if (!callCycled) {
@@ -3989,13 +3991,19 @@ class InjectorService : Binder {
                                 // 12-19（nubia QQ 连发语音：每条录完 QQ 进模式 3 约 3 s，2 s 就撤注入再重建，连撤两次后 QQ 重开的录音落到空的 remote-submix，
                                 // 弹「音频被禁止」）：目标 10 s 内刚录过音 → 至少等 CALL_WAIT_RECENT_S；模式先退出就不撤
                                 val seen = tgtRecSeenNs
-                                val recent = seen != 0L && System.nanoTime() - seen < RECENT_REC_NS
-                                val need = if (selfPkg != null) CALL_WAIT_SELF_S else if (recent) CALL_WAIT_RECENT_S else CALL_WAIT_S
-                                if (selfPkg != null && callSec == CALL_WAIT_S) slog('I', "进入通话模式 $callSec s，前台 $selfPkg 会自己开麦：不撤注入，最多再等 ${CALL_WAIT_SELF_S - CALL_WAIT_S} s")
-                                else if (recent && callSec == CALL_WAIT_S) slog('I', "进入通话模式 $callSec s，目标 ${(System.nanoTime() - seen) / 1_000_000_000L} s 前刚录过音（多半是提示音 / 回放）：先不撤注入，最多再等 ${CALL_WAIT_RECENT_S - CALL_WAIT_S} s")
+                                if (seen != 0L && System.nanoTime() - seen < RECENT_REC_NS) callRecent = true
+                                val recent = callRecent
+                                // fb1840：几个条件同时满足时取最大值（以前自开麦优先，QQ 被学进 self_open.txt 后只等 5 s，绕开了 8 s）
+                                val cw = CallWait.need(selfOpener = selfPkg != null, recent = recent)
+                                val need = cw.sec
+                                if (callSec == CALL_WAIT_S && need > CALL_WAIT_S) {
+                                    val parts = listOfNotNull(selfPkg?.let { "前台 $it 会自己开麦" },
+                                        if (recent) "目标 ${(System.nanoTime() - seen) / 1_000_000_000L} s 前刚录过音（多半是提示音 / 回放）" else null)
+                                    slog('I', "进入通话模式 $callSec s，${parts.joinToString("，")}：先不撤注入，最多再等 ${need - CALL_WAIT_S} s（等待 ${need} s，${cw.why}）")
+                                }
                                 if (callSec >= need) {
                                     callCycled = true
-                                    val why = "进入通话模式 $callSec s 仍没看到目标应用录音（等待上限 ${need} s，${if (!scopeAll) "手动目标" else "自动识别"}）"
+                                    val why = "进入通话模式 $callSec s 仍没看到目标应用录音（等待上限 ${need} s，${cw.why}，${if (!scopeAll) "手动目标" else "自动识别"}）"
                                     if (tuneCallRecycle) cyclePolicy(why)
                                     else slog('W', "$why ${recDetail()}，已关闭「通话接管」，不撤注入")
                                 }
