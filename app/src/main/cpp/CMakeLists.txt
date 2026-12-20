@@ -13,11 +13,16 @@ add_library(micmask_vocoder SHARED
   vocoder/conv_f16.cpp
   vocoder/native_decoder.cpp
   vocoder/jni_vocoder.cpp
+  # Non-AI Formant-Preserving Pitch Shifter (Signalsmith Stretch, MIT)
+  formant/jni_formant.cpp
   # 进程内供音（Zygisk 模块）写入端：布局头文件与模块共用
   shm/jni_shm.cpp
   # 第 6 轮：Tailscale 插件宿主进程（:ts）加载插件前 chdir 到可写目录（见 proc/jni_proc.cpp）
   proc/jni_proc.cpp)
-target_include_directories(micmask_vocoder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../tools/magisk-module/native)
+target_include_directories(micmask_vocoder PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../../../tools/magisk-module/native
+  ${CMAKE_CURRENT_SOURCE_DIR}/formant/third_party/signalsmith-stretch
+  ${CMAKE_CURRENT_SOURCE_DIR}/formant/third_party/signalsmith-linear/include)
 target_compile_options(micmask_vocoder PRIVATE -O3 -fvisibility=hidden -ffunction-sections -fdata-sections
   -Wall -Wextra -Wno-unused-parameter)
 if(ANDROID_ABI STREQUAL "arm64-v8a")
@@ -25,5 +30,6 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
   set_source_files_properties(vocoder/conv_f16.cpp PROPERTIES COMPILE_OPTIONS "-march=armv8.2-a+fp16")
 endif()
 set_source_files_properties(live_decimator.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+set_source_files_properties(formant/jni_formant.cpp PROPERTIES COMPILE_OPTIONS "-O3;-Wno-sign-compare;-Wno-unused-variable")
 target_link_libraries(micmask_vocoder PRIVATE log)
 target_link_options(micmask_vocoder PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)
