@@ -74,7 +74,7 @@ mobile-rvc 的解码器结构又移植自 RVC（mobile-rvc 的 THIRD_PARTY_NOTIC
 
 ### LavaSR / NovaSR 高频补全（Apache-2.0，按需下载，不随 APK 分发）
 
-「设置 → 高级 → 高频补全」（默认关）把 MeanVC2 的 16 kHz 输出补到 48 kHz 全频带，使用下面两个模型。模型文件放在官方模型仓库 `meanvc2/sr/` 目录
+AI 变声页「高级 → 实验功能 → 高频补全」（选中声纹音色时显示，默认关）把 MeanVC2 的 16 kHz 输出补到 48 kHz 全频带，使用下面两个模型。模型文件放在官方模型仓库 `meanvc2/sr/` 目录
 （`lavasr_v2.fp16.onnx`、`lavasr_v2.int8.onnx`、`novasr.onnx`，清单 `meanvc2/hashes.json` 的 `sr_lavasr_fp16` / `sr_lavasr_int8` / `sr_novasr`），
 只在用户打开开关并确认后从用户添加的模型仓库下载，不包含在本仓库与 APK 中。Apache-2.0 全文见 notices/Apache-2.0.txt。
 

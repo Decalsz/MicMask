@@ -1966,7 +1966,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * MeanVC2 文件，先弹「没有启用官方模型仓库」提示；用户点「仍然下载」后本进程不再拦，并重新执行 [retry]。
      * [kind] = DownloadNetHint.IMPORT_*（0 = 不给手动导入）；[topic] = DownloadNetHint.TOPIC_*（提示里资源下载页的锚点，见 ResourcePage.anchors；kind 非 0 时为 meanvc2-base）。返回 true = 已拦下
      */
-    // ---------------------------------------------------------------- 高频补全（变声页 AI「高级」，默认关）
+    // ---------------------------------------------------------------- 高频补全（变声页 AI「高级 → 实验功能」，只在 MeanVC2 音色时显示，默认关）
     /**
      * 开关 / 引擎改了：更新下发值，变声中立即经 TX_LIVE_TUNE 推给 shell（MeanVc2Live 下一块切换）。精度不推：shell 只有已拷贝的那份 LavaSR，下次开始变声生效
      */
@@ -2004,6 +2004,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBweOn(v: Boolean) {
         if (!v) { BweSr.setOn(ctx, false); bweGen.intValue++; bwePush(); return }
+        // 12-20：弹窗只在首次下载模型时显示。所需集合都已下载且下载时校验通过（.ok_<集合>.json 记录的路径 / 大小对得上）就直接打开、不弹窗
+        if (BweSr.missingSets(ctx).isEmpty()) { L.i("UI 高频补全：所需模型已下载，直接打开（不弹窗）"); BweSr.setOn(ctx, true); bweGen.intValue++; bwePush(); return }
         bwePrepareAsk(true)
     }
     fun setBweEngine(i: Int) {

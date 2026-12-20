@@ -1302,8 +1302,9 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
 
     // ④ 实验功能：默认收起（展开状态按 rememberSaveable 保留，不新增设置键）
     var expOpen by rememberSaveable { mutableStateOf(false) }
-    val expCustom = remember(vm.aiResetGen.intValue, expOpen) {
-        vm.aiRms() > 0.01f || kotlin.math.abs(vm.aiFormant()) >= 0.05f || vm.aiFormantAlgo() != 0 || vm.aiPhaseLock() || vm.aiFusedNeon() || vm.aiSchedCustom() ||
+    val bweGenV = vm.bweGen.intValue
+    val expCustom = remember(vm.aiResetGen.intValue, expOpen, bweGenV, mv2) {
+        (mv2 && vm.bweOn()) || vm.aiRms() > 0.01f || kotlin.math.abs(vm.aiFormant()) >= 0.05f || vm.aiFormantAlgo() != 0 || vm.aiPhaseLock() || vm.aiFusedNeon() || vm.aiSchedCustom() ||
             (com.taocrypt.micmask.CpuPin.qualcomm && vm.aiFirstSpeechGuard())
     }
     AdvFoldTitle(tr("实验功能"), tr("效果和稳定性还在验证，一般不需要动；调度诊断几项骁龙和天玑的默认不同"), expOpen, expCustom) { expOpen = !expOpen }
@@ -1368,11 +1369,10 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
             }
         }
         }
+        // 高频补全（开关 / 引擎 / LavaSR 精度 / 删除模型）：2026-12-20 从「设置 › 高级」搬来，同日去掉单独分组标题、收进实验功能末尾；
+        // 只在当前音色是声纹音色（MeanVC2，mv2 = vm.liveVoiceMv2()，随 st.liveVoice 变化重算）时显示。只隐藏界面，不改已存设置、不改运行时（高频补全只在 MeanVC2 链路里用）
+        if (mv2) BweSettings(vm)
     }
-
-    // ⑤ 高频补全：2026-12-20 从「设置 › 高级」整组搬来（原组只有这一项及其引擎 / 精度 / 删除模型），只挪位置；放在各分组之后、音色独立配置与恢复默认之前（恢复默认不管它）
-    AdvGroupTitle(tr("高频补全"), tr("只对声纹音色（MeanVC2）生效"))
-    BweSettings(vm)
 
     // 音色独立配置总开关（2.1.4-alpha.5 草稿，默认关）：放在「恢复默认」上方，恢复默认的范围随它变
     SwitchPreference(checked = st.voiceCfgOn, onCheckedChange = { vm.setVoiceCfgEnabled(it) }, enabled = st.voicePending.isEmpty(),
@@ -3408,8 +3408,8 @@ internal fun MagiskAlphaWarning(modifier: Modifier = Modifier) {
 
 
 /**
- * 变声页 AI「高级」里的「高频补全」（2026-12-20 前在设置「高级」分组）：MeanVC2 高频补全（默认关）。
- * 开关和引擎变声中即时生效（经 TX_LIVE_TUNE 下发，下一块切换）；LavaSR 精度要换模型文件，下次开始变声生效。开开关时弹窗写明要下载的大小（仓库清单实际值，取不到写估计值）与 Apache-2.0 署名。
+ * 变声页 AI「高级 → 实验功能」末尾的「高频补全」（只在当前音色是 MeanVC2 时显示；2026-12-20 前在设置「高级」分组）：MeanVC2 高频补全（默认关）。
+ * 开关和引擎变声中即时生效（经 TX_LIVE_TUNE 下发，下一块切换）；LavaSR 精度要换模型文件，下次开始变声生效。需要首次下载模型时（打开开关或换引擎 / 精度缺模型）弹窗写明要下载的大小（仓库清单实际值，取不到写估计值）与 Apache-2.0 署名。
  * 引擎：自动 / LavaSR / NovaSR；LavaSR 精度：自动（实时 int8、离线 fp16）/ fp16 / int8。
  */
 @Composable

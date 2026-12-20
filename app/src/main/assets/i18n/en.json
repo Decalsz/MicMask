@@ -2323,6 +2323,5 @@
   "LavaSR int8（实时）": "LavaSR int8 (live)",
   "模型署名与许可：LavaSR 和 NovaSR 均由 Yatharth Sharma 开发，以 Apache License 2.0 发布；MicMask 使用的是转换为 ONNX 的版本（含 fp16 / int8 派生版本）。详见「关于 MicMask」里的第三方声明。": "Attribution and license: LavaSR and NovaSR are developed by Yatharth Sharma and released under the Apache License 2.0; MicMask uses versions converted to ONNX (including fp16 / int8 derivatives). See the third-party notices in \"About MicMask\".",
   "实时变声开着高频补全时，延迟多约 {0} ms，耗电和发热也会增加。": "With high-frequency restoration on, live voice changing has about {0} ms more latency and uses more power and heat.",
-  "只对声纹音色（MeanVC2）生效": "Only for voiceprint voices (MeanVC2)",
   "变声中修改精度，下次开始变声生效": "Precision changes made during voice changing take effect the next time you start"
 }
