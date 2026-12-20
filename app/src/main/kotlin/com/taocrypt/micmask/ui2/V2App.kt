@@ -1388,6 +1388,28 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     }
 }
 
+/**
+ * 「恢复默认」确认框里列出的已自定义项：与「高级」「实验功能」标题旁「已自定义」用同一套判断，
+ * 只列当前音色类型下显示的项（声纹音色 / MeanVC2 不列 RVC 专用项）。名称用界面上的标题原文
+ */
+private fun aiCustomNames(vm: MainViewModel, st: UiState, mv2: Boolean): List<String> = buildList {
+    if (!mv2 && st.aiTier != 0) add(tr("档位"))
+    if (st.aiGate != com.taocrypt.micmask.LiveRvc.GATE_DB) add(tr("静音门限"))
+    if (!mv2 && st.aiFeatTh != 3) add(tr("特征线程"))
+    if (!mv2 && st.aiSynTh != 4) add(tr("合成线程"))
+    if (!mv2 && vm.aiVocoder() != 0) add(tr("声码器"))
+    if (!mv2 && vm.aiHubNpu()) add(tr("HuBERT / 音高用 NPU"))
+    if (!mv2 && vm.indexCap() != com.taocrypt.micmask.IndexConvert.CAP_DEFAULT) add(tr("检索条数上限（导入时）"))
+    if (!mv2 && vm.aiSchedCustom()) add(tr("调度诊断"))
+    if (vm.aiRms() > 0.01f) add(tr("响度跟随"))
+    if (!mv2 && kotlin.math.abs(vm.aiFormant()) >= 0.05f) add(tr("共振峰"))
+    if (!mv2 && vm.aiFormantAlgo() != 0) add(tr("共振峰算法"))
+    if (!mv2 && vm.aiPhaseLock()) add(tr("相位锁定"))
+    if (mv2 && vm.bweOn()) add(tr("高频补全"))
+    if (com.taocrypt.micmask.CpuPin.qualcomm && vm.aiFirstSpeechGuard()) add(tr("首句缓冲保护"))
+    if (!mv2 && vm.aiFusedNeon()) add(tr("NEON 合并计算"))
+}
+
 /** 高级页「恢复默认」确认框：全局项照旧恢复；当前音色的音色参数回出厂值（音高、增益不动），其他音色不动；可勾选同时清除所有音色的单独配置 */
 @Composable
 private fun ResetAiDialog(vm: MainViewModel, st: UiState, onDismiss: () -> Unit) {
@@ -1397,6 +1419,10 @@ private fun ResetAiDialog(vm: MainViewModel, st: UiState, onDismiss: () -> Unit)
             else tr("高级参数恢复默认；共振峰、检索、保护、响度、相位锁定、音高算法回到默认值（所有音色共用），音高和增益不变。"),
         onDismissRequest = onDismiss) {
         Column {
+            // 列出当前已自定义的具体项（与「已自定义」标记同一套判断，只看当前音色类型下显示的项）
+            val names = remember(vm.aiResetGen.intValue, vm.bweGen.intValue, st.liveVoice) { aiCustomNames(vm, st, vm.liveVoiceMv2()) }
+            Text(if (names.isEmpty()) tr("目前没有改过的高级参数。") else tr("已自定义：{0}", names.joinToString("、")),
+                fontSize = 14.sp, modifier = Modifier.padding(bottom = 8.dp))
             // 总开关关着：不动每音色配置，不给「清除全部」
             if (st.voiceCfgOn) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { clearAll = !clearAll }.padding(vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1521,9 +1547,19 @@ private fun F0Algo(vm: MainViewModel) {
         fcpe -> tr("FCPE：提取音高更快（约为 RMVPE 的 1/4）、模型小，冷启动更快；和 RMVPE 有少量音高差别，个别音色可能听起来略不同，不满意就切回 RMVPE。变声中切换即时生效")
         else -> tr("RMVPE：默认，最稳，与大多数 RVC 音色训练时用的一致")
     }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+    // 删除前二次确认（12-20 用户要求，与「删除高频补全模型」一致）
+    var delAsk by remember { mutableStateOf(false) }
     if (have && !busy) Text(tr("删除 FCPE 模型"), Modifier.padding(top = 4.dp).clip(RoundedCornerShape(6.dp)).clickable {
-        vm.fcpeDelete(); have = false; fcpe = false
+        delAsk = true
     }.padding(vertical = 4.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
+    if (delAsk) top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("删除 FCPE 模型"), onDismissRequest = { delAsk = false }) {
+        Text(tr("删除已下载的 FCPE 音高模型，音高算法改回 RMVPE，之后再选 FCPE 需要重新下载。确定删除？"), fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            top.yukonga.miuix.kmp.basic.TextButton(tr("取消"), onClick = { delAsk = false }, modifier = Modifier.weight(1f))
+            top.yukonga.miuix.kmp.basic.TextButton(tr("删除"), onClick = { delAsk = false; vm.fcpeDelete(); have = false; fcpe = false }, modifier = Modifier.weight(1f),
+                colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
+        }
+    }
     if (ask) {
         top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("下载 FCPE 音高模型"), onDismissRequest = { ask = false }) {
             Text(tr("FCPE 需要从已添加的模型仓库额外下载约 15 MB 的模型（MIT 许可，来自 CNChTu/FCPE，由 MicMask 转成 ONNX 并量化），下载后校验完整性，只存在本机。"), fontSize = 14.sp)
@@ -1554,6 +1590,8 @@ private fun NpuPack(vm: MainViewModel, arch: String, have: Boolean, setHave: (Bo
     val prog by vm.npuProgress.collectAsStateWithLifecycle()
     var busy by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
+    // 删除前二次确认（12-20 用户要求）
+    var delAsk by remember { mutableStateOf(false) }
     val mb = remember(arch) { QnnPack.downloadBytes(arch) shr 20 }
     Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -1569,10 +1607,18 @@ private fun NpuPack(vm: MainViewModel, arch: String, have: Boolean, setHave: (Bo
         Text(label, Modifier.clip(RoundedCornerShape(8.dp)).clickable {
             when {
                 busy -> vm.npuCancel()
-                have -> { vm.npuDelete(); setHave(false) }
+                have -> delAsk = true
                 else -> ask = true
             }
         }.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
+    }
+    if (delAsk) top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("删除 NPU 组件"), onDismissRequest = { delAsk = false }) {
+        Text(tr("删除已下载的 NPU 组件（高通 QNN 运行库），NPU 加速随之停用，之后再用需要重新下载。确定删除？"), fontSize = 14.sp)
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            top.yukonga.miuix.kmp.basic.TextButton(tr("取消"), onClick = { delAsk = false }, modifier = Modifier.weight(1f))
+            top.yukonga.miuix.kmp.basic.TextButton(tr("删除"), onClick = { delAsk = false; vm.npuDelete(); setHave(false) }, modifier = Modifier.weight(1f),
+                colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
+        }
     }
     if (ask) {
         top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("下载 NPU 组件"), onDismissRequest = { ask = false }) {
