@@ -3427,22 +3427,27 @@ private fun BweSettings(vm: MainViewModel) {
         summary = tr("只对声纹音色（MeanVC2）生效：把 16 kHz 的输出补出 8 kHz 以上的高频，声音更亮更清楚。录播转换和提取音色后的试听整段处理；实时变声会多约 {0} ms 延迟、多占一些 CPU，手机跟不上时自动换成更轻的方式，不会影响变声。实验功能，默认关；变声中打开、关闭或换引擎即时生效",
             com.taocrypt.micmask.BweSr.rtDelayMs(com.taocrypt.micmask.BweSr.Engine.entries.getOrElse(eng) { com.taocrypt.micmask.BweSr.Engine.AUTO }, com.taocrypt.micmask.BweSr.Prec.entries.getOrElse(prec) { com.taocrypt.micmask.BweSr.Prec.AUTO })))
     if (on) {
-        GlassDropdownPreference(items = listOf(tr("自动"), "LavaSR", "NovaSR"), selectedIndex = eng, title = tr("引擎"),
-            summary = when (eng) {
+        // 引擎 / 精度用与「高级」其它选项一致的按钮组（SchedChips），不用下拉菜单；文案不变
+        Text(tr("引擎"), Modifier.padding(top = 10.dp), fontSize = 14.sp)
+        SchedChips(listOf(0 to tr("自动"), 1 to "LavaSR", 2 to "NovaSR"), eng) { if (it != eng) vm.setBweEngine(it) }
+        Text(when (eng) {
                 1 -> tr("只用 LavaSR，手机跟不上时改为普通重采样")
                 2 -> tr("只用 NovaSR：模型很小、更省电，高频效果弱一些")
                 else -> tr("优先 LavaSR，手机跟不上时依次换成 NovaSR、普通重采样")
-            }, onSelectedIndexChange = { vm.setBweEngine(it) })
-        if (eng != 2) GlassDropdownPreference(items = listOf(tr("自动"), "fp16", "int8"), selectedIndex = prec, title = tr("LavaSR 精度"),
-            summary = when (prec) {
-                1 -> tr("实时和整段处理都用 fp16：音质更好，实时更耗电")
-                2 -> tr("实时和整段处理都用 int8：最省电，高频细节差一些")
-                else -> tr("实时变声用 int8（省电），录播转换和试听用 fp16（音质更好）")
-            }, onSelectedIndexChange = { vm.setBwePrec(it) })
-        if (eng != 2) Text(tr("变声中修改精度，下次开始变声生效"), Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp), fontSize = 12.sp, color = Summary)
+            }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+        if (eng != 2) {
+            Text(tr("LavaSR 精度"), Modifier.padding(top = 10.dp), fontSize = 14.sp)
+            SchedChips(listOf(0 to tr("自动"), 1 to "fp16", 2 to "int8"), prec) { if (it != prec) vm.setBwePrec(it) }
+            Text(when (prec) {
+                    1 -> tr("实时和整段处理都用 fp16：音质更好，实时更耗电")
+                    2 -> tr("实时和整段处理都用 int8：最省电，高频细节差一些")
+                    else -> tr("实时变声用 int8（省电），录播转换和试听用 fp16（音质更好）")
+                }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+            Text(tr("变声中修改精度，下次开始变声生效"), Modifier.padding(top = 2.dp, bottom = 6.dp), fontSize = 12.sp, color = Summary)
+        }
     }
     stage?.let { st ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(st, Modifier.weight(1f), fontSize = 14.sp, color = Summary)
             Text(tr("取消"), Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.bweCancelDownload() }.padding(4.dp), fontSize = 14.sp,
                 color = MiuixTheme.colorScheme.primary)
