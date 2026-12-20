@@ -2336,8 +2336,12 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
                 else -> tr("点卡片试听（扬声器），点「送麦」播给对方")
             }, fontWeight = FontWeight.SemiBold)
             Text(tr("送麦会叠加在变声之后，没在变声时自动用声卡模式打开麦克风通道。悬浮窗里点素材也是送麦。"), fontSize = 12.sp, color = Summary)
-            Row { Text(tr("音量"), Modifier.weight(1f), fontSize = 14.sp); Text("${(st.sfxGain * 100).roundToInt()}%", fontSize = 13.sp, color = Summary) }
-            Slider(value = st.sfxGain, onValueChange = { vm.setSfxGain((it * 20).roundToInt() / 20f) }, valueRange = 0f..1.5f)
+            // 音量 0–150%，1% 一档（以前 5%）；点右侧百分比可直接输入整数，超出范围钳到 0–150。音效包、本地音频共用 sfxGain
+            var gainInput by remember { mutableStateOf(false) }
+            Row { Text(tr("音量"), Modifier.weight(1f), fontSize = 14.sp)
+                Text("${(st.sfxGain * 100).roundToInt()}%", fontSize = 13.sp, color = Summary, modifier = Modifier.clickable { gainInput = true }) }
+            Slider(value = st.sfxGain, onValueChange = { vm.setSfxGain((it * 100).roundToInt() / 100f) }, valueRange = 0f..1.5f)
+            if (gainInput) IntInputDialog(tr("音量"), "%", (st.sfxGain * 100).roundToInt(), 0, 150, { gainInput = false }) { vm.setSfxGain(it / 100f) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("送麦时循环"), Modifier.weight(1f), fontSize = 14.sp)
                 top.yukonga.miuix.kmp.basic.Switch(checked = st.sfxLoop, onCheckedChange = { vm.setSfxLoop(it) })
